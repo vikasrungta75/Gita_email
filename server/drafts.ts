@@ -12,6 +12,7 @@ import { getOrg } from './settings';
 import { gmailSendReply, gmailSendEnabled } from './connectors/gmail';
 import { footerForConversation } from './branding';
 import { outgoingFor } from './email/signature';
+import { documentFiles } from './email/documents';
 import type { MailboxRow } from './connectors/types';
 
 export const PLACEHOLDER = /\[\[\s*provide\s*:(.*?)\]\](?!\])/gis;
@@ -85,7 +86,24 @@ export async function upsertDraft(conv: any, needsReply: boolean, body: string, 
 	);
 }
 
-const DRAFT_COLS = `d.id, d.conversation_id, d.body, d.edited, d.status, d.send_at, d.attachments, d.to_addresses, d.cc_addresses, d.subject, d.model, d.generated_at, d.updated_at,
+/**
+ * The reply built in code from the facts (enrich.ts). When the facts change, it replaces the draft (unless a person
+ * has edited it) and Claude composes it again into a finished email in the background (compose.ts). When the facts
+ * are the same, Claude's composition is kept.
+ */
+export async function upsertFactsDraft(conv: any, factsBody: string) {
+	const existing = await one<any>('select id, status, edited, facts_body, model, reply_to_email_id from reply_drafts where conversation_id=$1', [conv.id]);
+	if (existing && existing.status === 'draft' && existing.facts_body === factsBody && (existing.model === 'gitamail-facts' || String(existing.model || '').startsWith('compose:'))) {
+		const ctx = await replyContext(conv.id);
+		if (ctx && ctx.last.id === existing.reply_to_email_id) return;
+	}
+	await upsertDraft(conv, true, factsBody, 'gitamail-facts');
+	const { aiProvider } = await import('./ai/llm');
+	await q(`update reply_drafts set facts_body=$2, needs_compose=$3, compose_error=null where conversation_id=$1 and status='draft' and not edited and body=$2`,
+		[conv.id, factsBody, aiProvider() !== 'heuristic']);
+}
+
+const DRAFT_COLS = `d.id, d.conversation_id, d.body, d.edited, d.status, d.send_at, d.attachments, d.instructions, d.compose_error, d.needs_compose, d.composed_at, d.to_addresses, d.cc_addresses, d.subject, d.model, d.generated_at, d.updated_at,
 	d.sent_at, d.last_error, d.send_mailbox_id, m.address as send_from, m.provider as send_provider,
 	c.subject as conv_subject, c.rag, c.urgency, c.sentiment, c.summary, c.last_inbound_at, c.business_category, c.subcategory, c.awaiting_reply,
 cu.name as customer_name, cu.tier as customer_tier, cu.buyer_tier, su.full_name as sent_by_name, uu.full_name as updated_by_name`;
@@ -153,12 +171,8 @@ export async function sendDraft(ctx: any, user: SessionUser, id: number, edits: 
 	// the signature block: the Gita Press logo beside the signature, with the address of the reader's branch (or the head office)
 	const out = await outgoingFor(user.orgId, d.conversation_id, body);
 	const attachments: { contentType: string; base64: string; filename: string }[] = [];
-	for (const a of (d.attachments || []) as any[]) {
-		if (a.kind === 'quote') {
-			const b = await one<any>('select quote_no, quote_pdf from bulk_requests where id=$1 and org_id=$2', [a.bulkId, user.orgId]);
-			if (b?.quote_pdf) attachments.push({ contentType: 'application/pdf', base64: Buffer.from(b.quote_pdf).toString('base64'), filename: `Gita-Press-Quote-${b.quote_no}.pdf` });
-		}
-	}
+	// standard documents chosen for this reply (Settings → Documents)
+	attachments.push(...await documentFiles(user.orgId, d.attachments || []));
 	try {
 		const res = await gmailSendReply(mb, {
 			from: mb.address,
@@ -176,7 +190,8 @@ export async function sendDraft(ctx: any, user: SessionUser, id: number, edits: 
 		});
 		await q(`update reply_drafts set status='sent', body=$4, sent_at=now(), sent_by=$2, provider_message_id=$3, last_error=null, send_at=null, updated_at=now() where id=$1`, [id, user.id, res.id, body]);
 		await q(`update conversations set awaiting_reply=false, reply_status='sent', status=case when status='open' then 'in_progress' else status end, updated_at=now() where id=$1`, [d.conversation_id]);
-		await q(`update bulk_requests set stage='quote_sent', updated_at=now() where conversation_id=$1 and quote_no is not null and stage in ('received','preparing')`, [d.conversation_id]);
+		// a bulk order answered with prices moves to "Prices sent"
+		await q(`update bulk_requests set stage='quote_sent', updated_at=now() where conversation_id=$1 and stage in ('received','preparing') and $2`, [d.conversation_id, body.includes('{{PRICE_TABLE}}')]);
 		await audit(ctx, 'reply.sent', 'conversation', d.conversation_id, { draftId: id, from: mb.address, to: d.to_addresses, cc: d.cc_addresses });
 		return { success: true, mailboxId: mb.id, from: mb.address };
 	} catch (e: any) {

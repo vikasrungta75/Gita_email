@@ -19,17 +19,31 @@ import { startBatch, addRows, finishBatch, confirmBatch, processBatches } from '
 import { enrichPending, enrichConversation, orderIdsIn, custnosIn, booksWithQty, markAllForEnrich } from '../server/email/enrich';
 import { saveEmailConfig, emailConfig } from '../server/email/config';
 import { queueSend, cancelSend, runSendQueue } from '../server/email/sendQueue';
-import { makeQuote, priceItems } from '../server/email/quote';
+import { priceTable, tableText, PRICE_TOKEN } from '../server/email/prices';
+import { checkComposed } from '../server/email/compose';
+import { FREE_BOOKS_EN, FREE_BOOKS_HI, QUOTATION_WORDS, STOCK_COUNT } from '../server/email/replyRules';
+import { outgoingFor } from '../server/email/signature';
 import { forgetStock } from '../server/stock/stock';
 import { writeXlsx } from '../server/xlsx';
 import { handle } from '../server/api';
 import { composeOutgoing, splitBody, signatureSettings, DEFAULT_SIGNATURE_HI } from '../server/email/signature';
 import { HEAD_OFFICE } from '../server/branding';
 import { aiProvider, aiModel } from '../server/ai/llm';
-import { loadAiConfig } from '../server/ai/config';
+import { loadAiConfig, aiConfig } from '../server/ai/config';
 import { analysisCoverage } from '../server/analyze';
 import { migrations } from '../server/migrations';
 import { rulesRequested, clearAiPause } from '../server/ai/llm';
+import { encrypt } from '../server/crypto';
+import { sanitizeEmailHtml } from '../server/email/html';
+
+/** A stand-in for Claude in tests: answers /v1/messages with a record_analysis tool call. */
+const isClaude = (url: any) => String(url).includes('api.anthropic.com');
+function claudeAnswer(gita: any = {}, extra: any = {}) {
+	return new Response(JSON.stringify({
+		content: [{ type: 'tool_use', name: 'record_analysis', input: { requires_reply: true, business_category: 'book_orders', summary: 'Stand-in analysis', gita: { category: 'others', confidence: 0.9, language: 'en', ...gita }, ...extra } }],
+		usage: { input_tokens: 10, output_tokens: 5 },
+	}), { status: 200 });
+}
 
 // ── pricing rules ──
 const F = DEFAULTS.freight, D = DEFAULTS.discount;
@@ -195,8 +209,7 @@ const get = (id: number) => one<any>('select * from conversations where id=$1', 
 const draftOf = (id: number) => one<any>('select * from reply_drafts where conversation_id=$1', [id]);
 
 const o = await get(cOrder.id);
-assert.equal(o.primary_group, 'order_issues', `order group: ${o.business_category}/${o.subcategory}`);
-assert.ok(['tracking', 'not_received'].includes(o.sub_tags[0]), `order sub-tag ${o.sub_tags}`);
+assert.ok(o.primary_group === 'order_status' || (o.primary_group === 'order_issues' && o.sub_tags[0] === 'not_received'), `order group: ${o.primary_group}/${o.sub_tags} from ${o.business_category}/${o.subcategory}`);
 assert.equal(o.completeness, 100, `order complete: ${JSON.stringify(o.facts)}`);
 assert.equal(o.reply_status, 'ready');
 const od = await draftOf(cOrder.id);
@@ -217,10 +230,18 @@ assert.equal(kc.completeness, 100, JSON.stringify(kc.facts));
 const bk = await get(cBulk.id);
 assert.equal(bk.primary_group, 'bulk_order', `bulk group ${bk.business_category} ${bk.purposes}`);
 const bd = await draftOf(cBulk.id);
-assert.match(bd.body, /₹13,000/, 'book value 20×450 + 50×80');
-assert.match(bd.body, /20%/, 'bulk discount');
-assert.match(bd.body, /₹10,400/, 'total after 20% discount, postage free above ₹1,000');
+assert.ok(bd.body.includes(PRICE_TOKEN), 'the reply has the price table');
+const bulkOut = await outgoingFor(orgId, cBulk.id, bd.body);
+assert.match(bulkOut.text, /13,000\.00/, 'book value 20×450 + 50×80');
+assert.match(bulkOut.text, /20%/, 'bulk discount');
+assert.match(bulkOut.text, /10,400\.00/, 'amount to pay after 20% discount, postage free above ₹1,000');
+assert.match(bulkOut.html, /<table[^>]*>.*Unit price \(₹\).*Grand total \(amount to pay\).*10,400\.00/s, 'an HTML table in the email');
+assert.ok(!bulkOut.text.includes(PRICE_TOKEN) && !bulkOut.html.includes(PRICE_TOKEN), 'the token is replaced');
 assert.match(bd.body, /305201010035092/, 'bank details in a payment reply');
+assert.ok(!QUOTATION_WORDS.test(bd.body) && !QUOTATION_WORDS.test(bulkOut.text), 'acceptance 5: no quotation wording, even when the reader asked for a quotation');
+assert.match(bd.body, /Available/, 'availability as words');
+assert.ok(!STOCK_COUNT.test(bd.body) && !/\b(120|30)\b/.test(bulkOut.text.replace(/\d[\d,]*\.\d\d/g, '')), 'acceptance 7: no stock counts');
+assert.match(bd.body, /https:\/\/www\.gitapress\.org/, 'the website link in a purchase reply');
 assert.equal(bk.completeness, 100, JSON.stringify(bk.facts));
 const bulkReq = await one<any>('select * from bulk_requests where conversation_id=$1', [cBulk.id]);
 assert.equal(bulkReq.stage, 'received');
@@ -281,17 +302,20 @@ const after = await draftOf(cOrder.id);
 assert.equal(after.status, 'draft', 'a send that fails (no Gmail here) goes back to draft');
 assert.ok(after.last_error);
 
-// ── bulk quote ──
-const priced = await priceItems(orgId, [{ code: '9901', qty: 20 }, { code: '9902', qty: 50 }]);
-assert.equal(priced.totals.total, 10400);
-const quote = await makeQuote(orgId, admin.id, bulkReq.id, [{ code: '9901', qty: 20 }, { code: '9902', qty: 50 }]);
-assert.match(quote.quoteNo, /^GP-Q-\d{4}-\d{4}$/);
-const withQuote = await one<any>('select quote_pdf, stage from bulk_requests where id=$1', [bulkReq.id]);
-assert.equal(Buffer.from(withQuote.quote_pdf).subarray(0, 4).toString(), '%PDF');
-assert.equal(withQuote.stage, 'preparing');
-const bdr = await draftOf(cBulk.id);
-assert.ok(bdr.attachments.some((a: any) => a.kind === 'quote'), 'quote PDF attached to the reply');
-assert.match(bdr.body, new RegExp(quote.quoteNo));
+// ── price table ──
+const priced = await priceTable(orgId, [{ code: '9901', qty: 20, qty_stated: true }, { code: '9902', qty: 50, qty_stated: true }], { kind: 'bulk' });
+assert.equal(priced.total, 10400); assert.equal(priced.bookValue, 13000); assert.equal(priced.discount?.pct, 20);
+assert.ok(priced.lines.every((l) => l.available === true), 'Gorakhpur main + retail stock');
+const retailT = await priceTable(orgId, [{ code: '9902', qty: 2, qty_stated: false }], { kind: 'retail' });
+assert.equal(retailT.discount, null, 'no discount on retail'); assert.equal(retailT.postage, 70); assert.equal(retailT.total, 230);
+assert.deepEqual(retailT.defaultQty, ['9902'], 'a quantity not stated is flagged');
+const txt = tableText(priced, false);
+assert.match(txt, /Book\s+Quantity\s+Unit price \(₹\)\s+Total \(₹\)/); assert.match(txt, /Grand total \(amount to pay\)\s+10,400\.00/);
+assert.match(tableText(priced, true), /कुल देय राशि/, 'Hindi headings for a Hindi reply');
+// unavailable books say so, without counts; a branch in the reader's own city that has the book is named
+await q(`insert into book_titles (org_id, code, name, suchi_price) values ($1,'9903','Test Out Of Stock',25) on conflict do nothing`, [orgId]);
+const oos = await priceTable(orgId, [{ code: '9903', qty: 1, qty_stated: true }], { kind: 'retail' });
+assert.equal(oos.lines[0].available, false);
 
 // ── API ──
 const { token } = await issueSession(admin.id, { ip: '', ua: 'test' } as any);
@@ -400,50 +424,60 @@ const os = (await getOrg(orgId, true)).settings as any;
 assert.equal(os.replySignatureHi, 'सादर,\nकल्याण कार्यालय'); assert.equal(os.replyLogo, false);
 await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLogo: true } });
 
-// ── Settings → AI: provider, model and encrypted keys; .env is the fallback ──
+// ── Settings → AI: Claude only, a model for reading and one for replies, encrypted key; .env is the fallback ──
 {
-	const envBefore = { p: process.env.AI_PROVIDER, g: process.env.GEMINI_API_KEY, a: process.env.ANTHROPIC_API_KEY };
-	process.env.AI_PROVIDER = 'heuristic'; delete process.env.GEMINI_API_KEY; delete process.env.ANTHROPIC_API_KEY;
-	const fakeKey = 'AIzaTEST-not-a-real-key-1234567890abcd';
-	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'bad model!' })).status, 400, 'model names are checked');
-	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiKey: 'short' })).status, 400, 'obviously wrong keys are refused');
-	const saved = await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: fakeKey });
-	assert.equal(saved.status, 200, JSON.stringify(saved.data));
-	assert.equal(saved.data.effective.provider, 'gemini'); assert.equal(saved.data.effective.model, 'gemini-3.5-flash-lite');
-	assert.ok(!JSON.stringify(saved.data).includes(fakeKey), 'the key is never sent back'); assert.equal(saved.data.keys.gemini.hint, '…abcd');
-	const raw = (await one<any>("select value::text as v from app_settings where key='ai'")).v;
-	assert.ok(!raw.includes(fakeKey), 'the key is stored encrypted');
-	assert.equal(aiProvider(), 'gemini'); assert.equal(aiModel(), 'gemini-3.5-flash-lite');
-	const audits = await one<any>("select count(*)::int n from audit_log where action='settings.ai' and details::text like $1", [`%${fakeKey}%`]).catch(() => ({ n: 0 }));
-	assert.equal(audits.n, 0, 'the key is not in the audit log');
-	// Claude chosen without a key: the rules engine is used, not a failing call
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	process.env.AI_PROVIDER = 'heuristic'; delete process.env.ANTHROPIC_API_KEY;
+	const fakeKey = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini' })).status, 400, 'Gemini is no longer offered');
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'bad model!' })).status, 400, 'model names are checked');
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicKey: 'short' })).status, 400, 'obviously wrong keys are refused');
+	// Claude chosen without a key: no AI, not a failing call
 	await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5' });
 	assert.equal(aiProvider(), 'heuristic');
-	const t = await call('POST', '/api/settings/ai/test', { provider: 'anthropic' });
+	const t = await call('POST', '/api/settings/ai/test', {});
 	assert.equal(t.data.ok, false); assert.match(t.data.message, /No API key/);
+	const saved = await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', draftModel: 'claude-sonnet-5-5', anthropicKey: fakeKey });
+	assert.equal(saved.status, 200, JSON.stringify(saved.data));
+	assert.equal(saved.data.effective.provider, 'anthropic'); assert.equal(saved.data.effective.model, 'claude-haiku-5-5'); assert.equal(saved.data.effective.draftModel, 'claude-sonnet-5-5');
+	assert.ok(!JSON.stringify(saved.data).includes(fakeKey), 'the key is never sent back'); assert.equal(saved.data.keys.anthropic.hint, '…abcd');
+	assert.equal(saved.data.keys.gemini, undefined, 'no Gemini key');
+	const raw = (await one<any>("select value::text as v from app_settings where key='ai'")).v;
+	assert.ok(!raw.includes(fakeKey), 'the key is stored encrypted');
+	assert.equal(aiProvider(), 'anthropic'); assert.equal(aiModel(), 'claude-haiku-5-5'); assert.equal(aiModel('draft'), 'claude-sonnet-5-5');
+	const audits = await one<any>("select count(*)::int n from audit_log where action='settings.ai' and details::text like $1", [`%${fakeKey}%`]).catch(() => ({ n: 0 }));
+	assert.equal(audits.n, 0, 'the key is not in the audit log');
+	// defaults: Haiku reads, Sonnet writes
+	await call('PUT', '/api/settings/ai', { anthropicModel: '', draftModel: '' });
+	assert.equal(aiModel(), 'claude-haiku-5-5'); assert.equal(aiModel('draft'), 'claude-sonnet-5-5');
+	// an installation that had chosen Gemini falls back to .env
+	await q(`update app_settings set value = value || '{"provider":"gemini"}'::jsonb where key='ai'`); await loadAiConfig(true);
+	assert.equal(aiConfig().provider, 'env');
 	// remove the saved key and go back to .env
-	await call('PUT', '/api/settings/ai', { provider: 'env', geminiKey: null, geminiModel: '' });
+	await call('PUT', '/api/settings/ai', { provider: 'env', anthropicKey: null, anthropicModel: '' });
 	const back = await call('GET', '/api/settings/ai');
-	assert.equal(back.data.keys.gemini.set, false); assert.equal(back.data.provider, 'env');
+	assert.equal(back.data.keys.anthropic.set, false); assert.equal(back.data.provider, 'env');
 	assert.equal(aiProvider(), 'heuristic');
-	process.env.GEMINI_API_KEY = 'AIzaENV-key-0000000000000000000000';
-	process.env.AI_PROVIDER = 'gemini';
+	process.env.ANTHROPIC_API_KEY = 'sk-ant-ENV-key-0000000000000000000000';
+	process.env.AI_PROVIDER = 'anthropic';
 	await loadAiConfig(true);
-	assert.equal(aiProvider(), 'gemini', '.env still works when Settings says "as in .env"');
-	assert.equal((await call('GET', '/api/settings/ai')).data.keys.gemini.source, 'env');
-	for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['GEMINI_API_KEY', envBefore.g], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+	assert.equal(aiProvider(), 'anthropic', '.env still works when Settings says "as in .env"');
+	assert.equal((await call('GET', '/api/settings/ai')).data.keys.anthropic.source, 'env');
+	process.env.AI_PROVIDER = 'gemini';
+	assert.equal(aiProvider(), 'anthropic', 'AI_PROVIDER=gemini in an old .env uses Claude when its key is there');
+	for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 	await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 }
 
-// ── threads the rules engine analysed are analysed again by the AI (a stand-in Gemini answers here) ──
+// ── threads the rules engine analysed are analysed again by the AI (a stand-in Claude answers here) ──
 {
 	const realFetch = globalThis.fetch;
 	let calls = 0, fail = false;
 	(globalThis as any).fetch = async (url: any, init: any) => {
-		if (!String(url).includes('generativelanguage')) return realFetch(url, init);
+		if (!isClaude(url)) return realFetch(url, init);
 		calls++;
-		if (fail) return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 });
-		return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200 });
+		if (fail) return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 400 });
+		return claudeAnswer();
 	};
 	try {
 		await q("update conversations set analysis_model='remail-heuristic-v1', ai_retry_at=null, needs_analysis=false where org_id=$1 and message_count > 0", [orgId]);
@@ -452,20 +486,20 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		const before = await analysisCoverage(orgId);
 		assert.equal(before.aiOn, false, 'no AI yet'); assert.ok(before.by_rules > 0);
 		assert.equal(await analysePending(orgId, 50), 0, 'without an AI nothing is analysed again');
-		// switch to Gemini in Settings, automated mail excluded
-		assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: 'AIzaTEST-not-a-real-key-1234567890abcd', analyseAll: false })).status, 200);
+		// switch to Claude in Settings, automated mail excluded
+		assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', anthropicKey: 'sk-ant-TEST-not-a-real-key-1234567890abcd', analyseAll: false })).status, 200);
 		const cov = await call('GET', '/api/settings/ai/coverage');
 		assert.equal(cov.data.aiOn, true); const autoCount = (await one<any>('select count(*)::int n from conversations where org_id=$1 and message_count > 0 and is_automated', [orgId])).n;
 		assert.ok(autoCount >= 1); assert.equal(cov.data.waiting_for_ai, cov.data.by_rules - autoCount, 'automated threads wait only when analyseAll is on');
 		const n1 = await analysePending(orgId, 100);
 		assert.ok(n1 > 0 && calls > 0, 'rules threads were analysed by the AI');
-		const left = await one<any>("select count(*) filter (where analysis_model like 'remail-heuristic%')::int as rules, count(*) filter (where analysis_model = 'gemini-3.5-flash-lite')::int as ai from conversations where org_id=$1 and message_count > 0", [orgId]);
+		const left = await one<any>("select count(*) filter (where analysis_model like 'remail-heuristic%')::int as rules, count(*) filter (where analysis_model = 'claude-haiku-5-5')::int as ai from conversations where org_id=$1 and message_count > 0", [orgId]);
 		assert.equal(left.rules, autoCount, 'only the automated threads stay with the rules'); assert.ok(left.ai >= n1);
 		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'remail-heuristic-v1');
 		// automated mail too
 		await call('PUT', '/api/settings/ai', { analyseAll: true });
 		await analysePending(orgId, 100);
-		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'gemini-3.5-flash-lite', 'automated mail is analysed by the AI when switched on');
+		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'claude-haiku-5-5', 'automated mail is analysed by the AI when switched on');
 		// a failing AI does not loop: each thread is tried once, then waits 30 minutes
 		await q("update conversations set analysis_model='remail-heuristic-v1', ai_retry_at=null where org_id=$1 and message_count > 0", [orgId]);
 		fail = true; calls = 0;
@@ -487,7 +521,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 // ── the mail trail includes replies sent from Gita Mail that Gmail has not synced back yet, once ──
 {
 	const conv = await one<any>("select c.id, (select mailbox_id from emails e where e.conversation_id=c.id limit 1) as mb from conversations c where c.org_id=$1 and c.message_count > 0 order by c.id limit 1", [orgId]);
-	await q("update conversations set needs_analysis=false, analysis_model='gemini-3.5-flash-lite' where id=$1", [conv.id]);
+	await q("update conversations set needs_analysis=false, analysis_model='claude-haiku-5-5' where id=$1", [conv.id]);
 	const d = await one<any>(`insert into reply_drafts (org_id, conversation_id, body, generated_body, status, sent_at, provider_message_id, send_mailbox_id, to_addresses, subject)
 		values ($1, $2, 'Dear reader,\nYour books were sent.\nRegards', '', 'sent', now(), 'trail-test-1', $3, '{reader@example.com}', 'Re: test') returning id`, [orgId, conv.id, conv.mb]);
 	const t1 = await call('GET', `/api/emails/${conv.id}`);
@@ -503,13 +537,13 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 
 // ── AI only: the rules engine is not used unless chosen; waiting emails are not in the Emails tabs ──
 {
-	const envBefore = { p: process.env.AI_PROVIDER, g: process.env.GEMINI_API_KEY, a: process.env.ANTHROPIC_API_KEY };
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
 	const realFetch = globalThis.fetch;
 	let fail = false;
 	(globalThis as any).fetch = async (url: any, init: any) => {
-		if (!String(url).includes('generativelanguage')) return realFetch(url, init);
-		if (fail) return new Response(JSON.stringify({ error: { message: 'model overloaded' } }), { status: 500 });
-		return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"requires_reply": true, "business_category": "book_orders"}' }] } }], usageMetadata: {} }), { status: 200 });
+		if (!isClaude(url)) return realFetch(url, init);
+		if (fail) return new Response(JSON.stringify({ error: { message: 'model overloaded' } }), { status: 400 });
+		return claudeAnswer();
 	};
 	try {
 		// the one-time clean-up: rules analysis and its untouched drafts go, edited drafts stay, the emails wait for the AI
@@ -524,7 +558,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		assert.equal(after[0].drafts, 0, 'untouched rules draft removed'); assert.equal(after[1].drafts, 1, 'edited draft kept');
 
 		// no AI set up and the rules engine not chosen: nothing is analysed, everything waits, nothing shows in Emails
-		delete process.env.AI_PROVIDER; delete process.env.GEMINI_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+		delete process.env.AI_PROVIDER; delete process.env.ANTHROPIC_API_KEY;
 		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 		assert.equal(rulesRequested(), false);
 		await q('update conversations set needs_analysis=true, ai_retry_at=null where org_id=$1 and message_count > 0', [orgId]);
@@ -544,7 +578,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 
 		// the AI fails: still waiting (not rules), tried again later (failing before saving: saving starts the worker)
 		fail = true;
-		await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: 'AIzaTEST-not-a-real-key-1234567890abcd', analyseAll: true });
+		await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', anthropicKey: 'sk-ant-TEST-not-a-real-key-1234567890abcd', analyseAll: true });
 		await q('update conversations set ai_retry_at=null where org_id=$1', [orgId]);
 		await q("update ai_state set paused_until=null where id=1").catch(() => {});
 		await analysePending(orgId, 3);
@@ -568,16 +602,416 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		assert.equal(rulesRequested(), true);
 	} finally {
 		(globalThis as any).fetch = realFetch;
-		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['GEMINI_API_KEY', envBefore.g], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 		await q("update ai_state set paused_until=null where id=1").catch(() => {});
 	}
 }
+// ── acceptance 1 and 2: Claude sorts emails (a stand-in Claude answers here); corrections and Needs review ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const prompts: { system: string; user: string }[] = [];
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		prompts.push({ system, user });
+		const msgs = user.slice(user.indexOf('Messages (oldest first)'));
+		if (/Kotak/i.test(msgs)) return claudeAnswer({ category: 'vendor', confidence: 0.95, reasoning: 'A bank offering to open accounts for Gita Press; not a book order.' }, { business_category: 'sales_proposal' });
+		if (/where is my parcel/i.test(msgs)) return claudeAnswer({ category: 'order_status', confidence: 0.9, order_numbers: ['GPHO 990001'], reasoning: 'Asks where an order already placed is.' });
+		if (/free of charge/i.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', confidence: 0.9, books: [{ title: 'Sundarkand', code: '', qty: 1, qty_stated: false }] });
+		if (/copies of Sundarkand/i.test(msgs)) return claudeAnswer({ category: 'bulk_order', confidence: 0.92, books: [{ title: 'Sundarkand', code: '', qty: 50, qty_stated: true }, { title: 'Hanuman Chalisa', code: '', qty: 0, qty_stated: false }] });
+		return claudeAnswer({ category: 'bulk_order', confidence: 0.4, needs_review: true, review_reason: 'Mentions books and a temple but does not clearly ask to buy.' });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const kotak = await send('rm.corporate@kotak.example.com', 'Kotak Mahindra Bank', 'Proposal: corporate account opening for Gita Press', 'Dear Sir, Kotak Mahindra Bank would like to propose a corporate current account and salary accounts for your staff. We can also offer a bulk payment solution for your orders. Please share a convenient time.');
+		const track = await send('meera.track@example.com', 'Meera', 'Order GPHO_990001', 'Namaste, I ordered books last week (order GPHO_990001). Where is my parcel? Please send the tracking number.');
+		const free = await send('free.books@example.com', 'Suresh', 'Books for our village library', 'Please send Sundarkand free of charge for our village library.');
+		const bulk = await send('mandir.bulk@example.com', 'Ram Mandir Samiti', 'Order for our yagya', 'We need 50 copies of Sundarkand and some Hanuman Chalisa for the yagya. Please tell us the cost.');
+		const unsure = await send('unsure@example.com', 'Gopal', 'Temple event', 'We are holding a big event at our temple next month with many devotees and Gita Press books.');
+		await clearAiPause();
+		let rounds = 0;
+		while ((await analysePending(orgId, 50)) > 0 && rounds++ < 5);
+		await enrichPending(orgId, Date.now() + 60_000);
+		assert.ok(prompts.length >= 5, 'Claude was asked');
+		assert.match(prompts[0].system, /There must be an explicit request to purchase books in bulk/, 'the bulk-order rule is in every analysis');
+		assert.match(prompts[0].system, /banks \(account opening/, 'vendors are defined');
+
+		const k = await get(kotak.id);
+		assert.equal(k.primary_group, 'vendor', 'acceptance 1: the Kotak Bank proposal is a vendor, not a bulk order');
+		assert.equal(k.not_for_reply, true, 'vendors are not for reply');
+		assert.ok(!(await one<any>('select 1 as x from bulk_requests where conversation_id=$1', [kotak.id])), 'and not in Bulk orders');
+		assert.ok((await call('GET', '/api/emails?tab=vendor')).data.rows.some((r: any) => r.id === kotak.id), 'it is in the Vendor tab');
+		assert.ok(!(await call('GET', '/api/emails?tab=bulk_order')).data.rows.some((r: any) => r.id === kotak.id));
+
+		const t2 = await get(track.id);
+		assert.equal(t2.primary_group, 'order_status', 'acceptance 2: a tracking enquiry is Order status / tracking, not a bulk order');
+		assert.equal(t2.ai_extract.order_numbers[0], 'GPHO 990001'); assert.equal(t2.ai_extract.language, 'en');
+		const f2 = await get(free.id);
+		assert.equal(f2.primary_group, 'retail_order'); assert.deepEqual(f2.sub_tags, ['free_books'], 'free-book requests are a retail sub-tag');
+		const b2 = await get(bulk.id);
+		assert.equal(b2.primary_group, 'bulk_order');
+		assert.deepEqual(b2.ai_extract.books.map((x: any) => [x.title, x.qty, x.qty_stated]), [['Sundarkand', 50, true], ['Hanuman Chalisa', 1, false]], 'quantities read; none stated means 1, flagged');
+
+		// Needs review: Claude's reason is shown; one click corrects it and the correction becomes an example
+		const u = await get(unsure.id);
+		assert.equal(u.needs_review, true); assert.match(u.review_reason, /does not clearly ask to buy/);
+		const rv = await call('GET', '/api/emails?tab=needs_review');
+		assert.ok(rv.data.rows.some((r: any) => r.id === unsure.id && /clearly/.test(r.review_reason)), 'in the Needs review tab with the reason');
+		assert.ok((await call('GET', '/api/emails/meta')).data.needsReview >= 1);
+		assert.equal((await call('PATCH', `/api/emails/${unsure.id}`, { primary_group: 'others', sub_tags: [] })).status, 200);
+		const u2 = await get(unsure.id);
+		assert.equal(u2.needs_review, false); assert.equal(u2.primary_group, 'others'); assert.equal(u2.group_locked, true);
+		const corr = await one<any>('select * from classification_corrections where conversation_id=$1', [unsure.id]);
+		assert.equal(corr.from_category, 'bulk_order'); assert.equal(corr.to_category, 'others');
+		assert.ok(!(await call('GET', '/api/emails?tab=needs_review')).data.rows.some((r: any) => r.id === unsure.id), 'out of Needs review');
+		// "Claude is right" also clears it, without a correction
+		await q('update conversations set needs_review=true where id=$1', [b2.id]);
+		await call('PATCH', `/api/emails/${b2.id}`, { reviewed: true });
+		assert.equal((await get(b2.id)).needs_review, false);
+		assert.equal((await one<any>('select count(*)::int n from classification_corrections where conversation_id=$1', [b2.id])).n, 0);
+
+		// unanswered emails are read again by a new version of the analysis, and stay visible meanwhile; corrections go in the prompt
+		await q('update conversations set analysis_version=1, ai_retry_at=null where id=$1', [track.id]);
+		assert.ok((await call('GET', '/api/emails?tab=order_status')).data.rows.some((r: any) => r.id === track.id), 'still shown while waiting to be read again');
+		prompts.length = 0;
+		await analysePending(orgId, 50);
+		assert.equal((await get(track.id)).analysis_version, 2, 'read again');
+		const p2 = prompts.find((x) => /where is my parcel/i.test(x.user));
+		assert.ok(p2 && /Corrections made by Gita Press staff/.test(p2.user) && /Temple event/.test(p2.user), 'corrections are examples in the prompt');
+		assert.equal((await get(unsure.id)).primary_group, 'others', 'a tab set by hand is not changed by Claude');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
+// ── acceptance 3–7 and the editable price table: Claude composes from the facts (a stand-in Claude answers here) ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const composeCalls: { system: string; user: string; model: string }[] = [];
+	let composeMode: 'good' | 'english' | 'quotation' = 'good';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		if (!body.tools) {
+			composeCalls.push({ system, user, model: body.model });
+			const facts = user.split('item and the {{PRICE_TABLE}} line):\n')[1] || '';
+			const hindi = /Reader's language: Hindi/.test(user);
+			const lines = facts.split('\n');
+			const extra = composeMode === 'english' ? 'We are glad to help you with your order today, dear reader.' : composeMode === 'quotation' ? 'Please find our formal quotation below.' : hindi ? 'आपकी सहायता करके हमें प्रसन्नता होगी।' : 'We are glad to help.';
+			const text = [lines[0], '', extra, ...lines.slice(1)].join('\n');
+			return new Response(JSON.stringify({ content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 5 } }), { status: 200 });
+		}
+		const msgs = user.slice(user.indexOf('Messages (oldest first)'));
+		if (/पुस्तकालय/.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', language: 'hi', confidence: 0.9, books: [{ title: 'Test Bhajan Sangrah', code: '', qty: 1, qty_stated: false }] });
+		if (/library free/i.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', language: 'en', confidence: 0.9, books: [{ title: 'Test Bhajan Sangrah', code: '', qty: 1, qty_stated: false }] });
+		if (/satsang/i.test(msgs)) return claudeAnswer({ category: 'bulk_order', language: 'en', confidence: 0.9, books: [
+			{ title: 'Test Gita Tattva Vivechani', code: '9901', qty: 50, qty_stated: true }, { title: 'Test Bhajan Sangrah', code: '', qty: 100, qty_stated: true },
+			{ title: 'परीक्षा', code: '9903', qty: 20, qty_stated: true }, { title: 'Test Bhajan Sangrah', code: '9902', qty: 0, qty_stated: false }] });
+		if (/मूल्य बताएं/.test(msgs)) return claudeAnswer({ category: 'retail_order', language: 'hi', confidence: 0.9, books: [{ title: 'Test Gita Tattva Vivechani', code: '9901', qty: 2, qty_stated: true }] });
+		return claudeAnswer({ category: 'others', confidence: 0.9 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const freeHi = await send('free.hi@example.com', 'रमेश', 'पुस्तकालय हेतु पुस्तकें', 'नमस्ते, कृपया हमारे गाँव के पुस्तकालय के लिए परीक्षा भजन की पुस्तकें निःशुल्क भेजें।');
+		const freeEn = await send('free.en@example.com', 'Ramesh', 'Books for a library', 'Please send Test Bhajan Sangrah to our village library free of charge.');
+		const qty = await send('satsang@example.com', 'Satsang Mandal', 'Books for satsang', 'For our satsang we need 50 copies of Test Gita Tattva Vivechani, Test Bhajan Sangrah – 100 nos, code 9903 २० प्रति, and some more Bhajan Sangrah.');
+		const hiPrice = await send('mulya@example.com', 'सुरेश शर्मा', 'पुस्तक का मूल्य', 'कृपया तत्त्व विवेचनी की दो प्रतियों का मूल्य बताएं।');
+		let rounds = 0;
+		while ((await analysePending(orgId, 50)) > 0 && rounds++ < 5);
+		await enrichPending(orgId, Date.now() + 60_000);
+		const composed = await (await import('../server/email/compose')).composePending(orgId, Date.now() + 60_000, 20);
+		assert.ok(composed >= 4, `Claude composed the replies (${composed})`);
+		assert.ok(composeCalls.every((c) => c.model === 'claude-sonnet-5-5'), 'replies are written with the draft model');
+		assert.match(composeCalls[0].system, /Never use the words "quotation"/); assert.match(composeCalls[0].system, /Never state stock counts/);
+
+		// acceptance 3: Hindi in, Hindi out; English in, English out
+		const dHi = await draftOf(hiPrice.id), dEn = await draftOf(freeEn.id);
+		assert.match(dHi.model, /^compose:/); assert.match(dHi.body, /आपकी सहायता करके हमें प्रसन्नता होगी।/);
+		assert.match(dHi.body, /^आदरणीय/, 'Hindi greeting'); assert.ok(!/\bDear\b|Thank you|Payment can be made/.test(dHi.body), 'no English sentences in a Hindi reply');
+		assert.match(dEn.body, /^Dear/); assert.ok(!/आदरणीय|धन्यवाद/.test(dEn.body), 'no Hindi in an English reply');
+		assert.ok(checkComposed('आदरणीय जी,\n\nनमस्ते।', 'Dear Sir,\n\nThank you for writing to us.', { hindi: true, freeBooks: false }).some((p) => /Hindi/.test(p)), 'an English reply to a Hindi email is refused');
+		// acceptance 4: the exact free-books wording, in each language
+		assert.ok(dEn.body.includes(FREE_BOOKS_EN), 'English free-books wording');
+		assert.ok((await draftOf(freeHi.id)).body.includes(FREE_BOOKS_HI), 'Hindi free-books wording');
+		assert.ok(checkComposed(`Dear Sir,\n\n${FREE_BOOKS_EN}`, 'Dear Sir,\n\nWe cannot send free books.', { hindi: false, freeBooks: true }).length > 0, 'a reply without the exact wording is refused');
+		// acceptance 5: quotation wording is refused
+		composeMode = 'quotation';
+		const rq = await (await import('../server/email/compose')).composeDraft(qty.id);
+		assert.equal(rq.ok, false); assert.ok(rq.problems.some((p) => /quotation/.test(p)));
+		assert.ok(!QUOTATION_WORDS.test((await draftOf(qty.id)).body), 'the reply built from the records is kept');
+		composeMode = 'english';
+		const rh = await (await import('../server/email/compose')).composeDraft(hiPrice.id);
+		assert.equal(rh.ok, false, 'an English reply to a Hindi email is not used'); assert.match((await draftOf(hiPrice.id)).compose_error, /Hindi/);
+		composeMode = 'good';
+
+		// acceptance 6: quantities as the reader wrote them; none given → 1, flagged
+		const qc = await get(qty.id);
+		assert.equal(qc.primary_group, 'bulk_order');
+		const items = Object.fromEntries((qc.price_items as any[]).map((i) => [i.code, i]));
+		assert.equal(items['9901'].qty, 50, '"50 copies of …"'); assert.equal(items['9901'].qty_stated, true);
+		assert.equal(items['9902'].qty, 101, '"– 100 nos" (matched by title) plus one more without a quantity');
+		assert.equal(items['9903'].qty, 20, '"२० प्रति"');
+		const flagT = (await call('GET', `/api/emails/${hiPrice.id}`)).data.prices;
+		assert.equal(flagT.lines[0].qty, 2);
+		const free1 = (await call('GET', `/api/emails/${freeEn.id}`)).data.prices;
+		assert.deepEqual(free1.defaultQty, ['9902'], 'quantity not stated → 1 and flagged for the UI');
+		// acceptance 7: availability words, never counts
+		const qOut = await outgoingFor(orgId, qty.id, (await draftOf(qty.id)).body);
+		assert.match((await draftOf(qty.id)).body, /Test Out Of Stock: \[\[ok: Currently unavailable\]\]/);
+		assert.ok(!STOCK_COUNT.test(qOut.text) && !/\b120\b|\b30 copies/.test(qOut.text));
+
+		// the price table: edit books and quantities; prices come from the book list; Recompose uses the table
+		const ed = await call('PUT', `/api/emails/${qty.id}/price-items`, { items: [{ code: '9901', qty: 7, unit: 1 }, { code: '9902', qty: 3 }] });
+		assert.equal(ed.status, 200, JSON.stringify(ed.data));
+		assert.equal(ed.data.lines[0].unit, 450, 'the unit price is the book list price, whatever is sent');
+		assert.equal(ed.data.bookValue, 7 * 450 + 3 * 80); assert.equal(ed.data.edited, true);
+		const found = await call('GET', '/api/books/search?q=Bhajan');
+		assert.ok(found.data.some((b: any) => b.code === '9902' && b.price === 80), 'catalogue search by title');
+		assert.ok((await call('GET', '/api/books/search?q=9901')).data[0].code === '9901', 'and by code');
+		composeCalls.length = 0;
+		const rc = await call('POST', `/api/emails/${qty.id}/recompose`, { instructions: 'Mention that we can send the books by registered post.' });
+		assert.equal(rc.status, 200, JSON.stringify(rc.data)); assert.equal(rc.data.ok, true, JSON.stringify(rc.data.problems));
+		assert.match(composeCalls[0].user, /Mention that we can send the books by registered post\./, 'the instructions go to Claude');
+		assert.match(composeCalls[0].user, /Test Gita Tattva Vivechani \(code 9901\)\s+7\s+450\.00\s+3,150\.00/, 'Claude sees the edited table');
+		assert.equal(rc.data.draft.instructions, 'Mention that we can send the books by registered post.', 'the instructions stay with the reply');
+		const out2 = await outgoingFor(orgId, qty.id, rc.data.draft.body);
+		assert.match(out2.text, /3,150\.00/); assert.ok(!/9903/.test(out2.text), 'removed books are gone');
+		// back to the books in the email
+		const back = await call('PUT', `/api/emails/${qty.id}/price-items`, { reset: true });
+		assert.equal(back.data.edited, false); assert.ok(back.data.lines.some((l: any) => l.code === '9903'));
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
+// ── acceptance 9: standard documents attached to a reply go out with it; instructions stay in their box ──
+{
+	const docs = await call('GET', '/api/documents');
+	assert.deepEqual(docs.data.slice(0, 4).map((d: any) => d.name), ['Payment information', 'Branch details', 'Discount structure', 'Book list with prices'], 'the four standard documents');
+	const pay = docs.data.find((d: any) => d.key === 'payment');
+	assert.equal(pay.has_file, false);
+	const pdfB64 = Buffer.from('%PDF-1.4\n% payment details\n').toString('base64');
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'notes.txt', data: Buffer.from('hello').toString('base64') })).status, 400, 'only PDFs');
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'Gita Press payment.pdf', type: 'application/pdf', data: pdfB64 })).status, 200);
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { name: 'Payment information (bank and UPI)' })).status, 200, 'rename');
+	const extra = await call('POST', '/api/documents', { name: 'Kalyan subscription form', fileName: 'kalyan-form.pdf', data: pdfB64 });
+	assert.equal(extra.status, 200);
+	const conv = (await one<any>(`select d.conversation_id from reply_drafts d join conversations c on c.id=d.conversation_id where d.org_id=$1 and d.status='draft' and d.body not like '%[[provide:%' and cardinality(d.to_addresses) > 0 order by d.id limit 1`, [orgId])).conversation_id;
+	const branchDoc = docs.data.find((d: any) => d.key === 'branches');
+	assert.equal((await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [branchDoc.id] })).status, 400, 'a document without a PDF cannot be attached');
+	const att = await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id, extra.data.id] });
+	assert.equal(att.status, 200); assert.deepEqual(att.data.attachments.map((a: any) => a.name), ['Payment information (bank and UPI)', 'Kalyan subscription form']);
+	const shown = await call('GET', `/api/emails/${conv}`);
+	assert.equal(shown.data.draft.attachments.length, 2, 'shown as chips on the draft');
+	// remove one, as the ✕ on its chip does
+	await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id] });
+	// sending: the PDF goes with the email (Gmail stands in here)
+	const gmb = await one<any>(`insert into mailboxes (org_id, provider, address, credentials_enc) values ($1,'gmail','send-test@gitapress.org',$2)
+		on conflict (org_id, provider, lower(address)) do update set credentials_enc=excluded.credentials_enc returning id`, [orgId, encrypt(JSON.stringify({ refresh_token: 'test-refresh' }))]);
+	await q('update reply_drafts set send_mailbox_id=$2, status=\'draft\' where conversation_id=$1', [conv, gmb.id]);
+	const realFetch = globalThis.fetch;
+	let raw = '';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		const u = String(url);
+		if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+		if (u.endsWith('/messages/send')) { raw = Buffer.from(JSON.parse(init.body).raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(); return new Response(JSON.stringify({ id: 'sent-1', threadId: 't' }), { status: 200 }); }
+		return realFetch(url, init);
+	};
+	try {
+		const { sendDraft } = await import('../server/drafts');
+		const d = await draftOf(conv);
+		const res = await sendDraft({ user }, user, d.id, {});
+		assert.equal(res.success, true);
+		assert.match(raw, /filename="?Gita Press payment\.pdf/, 'the chosen document is attached');
+		assert.ok(raw.includes(pdfB64.slice(0, 20)), 'with its content');
+		assert.ok(!/kalyan-form\.pdf/.test(raw), 'a removed document is not');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		await q('delete from mailboxes where id=$1', [gmb.id]).catch(() => {});
+	}
+	// deleting a document takes it off drafts; a standard one keeps its entry
+	await call('DELETE', `/api/documents/${extra.data.id}`);
+	assert.equal((await call('GET', '/api/documents')).data.some((d: any) => d.id === extra.data.id), false);
+	await call('DELETE', `/api/documents/${pay.id}`);
+	const payAfter = (await call('GET', '/api/documents')).data.find((d: any) => d.key === 'payment');
+	assert.equal(payAfter.has_file, false); assert.equal(payAfter.name, 'Payment information (bank and UPI)');
+}
+
+// ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
+{
+	const clean = sanitizeEmailHtml('<p onclick="x()">नमस्ते</p><script>alert(1)</script><iframe src="https://evil"></iframe><a href="javascript:alert(1)">x</a><img src="https://track.example/p.gif" width="1" height="1"><img src="https://cdn.example/logo.png"><table><tr><td>Sundarkand</td><td>100</td></tr></table>');
+	assert.ok(!/script|iframe|onclick|javascript:/i.test(clean.html), 'scripts, frames, handlers and javascript: links removed');
+	assert.ok(!/track\.example|cdn\.example/.test(clean.html), 'remote images and tracking pixels blocked');
+	assert.ok(clean.html.includes('<table>') && clean.html.includes('नमस्ते'), 'tables and Hindi kept');
+	assert.ok(clean.blockedImages >= 1, 'blocked images are counted so they can be shown on request');
+	assert.ok(sanitizeEmailHtml('<img src="https://cdn.example/logo.png">', { remoteImages: true }).html.includes('cdn.example'), 'shown when asked');
+
+	const conv = await one<any>("select id from conversations where org_id=$1 and message_count > 0 order by id limit 1", [orgId]);
+	const gmb = await one<any>(`insert into mailboxes (org_id, provider, address, credentials_enc) values ($1,'gmail','html-test@gitapress.org',$2)
+		on conflict (org_id, provider, lower(address)) do update set credentials_enc=excluded.credentials_enc returning id`, [orgId, encrypt(JSON.stringify({ refresh_token: 'test-refresh' }))]);
+	const em = await one<any>(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+		values ($1, $2, $3, 'html-test-1', 'inbound', 'reader@example.com', 'Order list', 'Sundarkand 100', 'Sundarkand 100', now(), 'html-test-1', 'html-test-1', '[]') returning id`, [orgId, gmb.id, conv.id]);
+	const b64 = (x: string | Buffer) => Buffer.from(x).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+	const pdfBytes = Buffer.from('%PDF-1.4\n% test\n');
+	const realFetch = globalThis.fetch;
+	let full = 0;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		const u = String(url);
+		if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+		if (u.includes('/messages/html-test-1/attachments/att-pdf')) return new Response(JSON.stringify({ data: b64(pdfBytes) }), { status: 200 });
+		if (u.includes('/messages/html-test-1')) {
+			full++;
+			return new Response(JSON.stringify({ id: 'html-test-1', payload: { mimeType: 'multipart/mixed', parts: [
+				{ mimeType: 'multipart/alternative', parts: [
+					{ mimeType: 'text/plain', body: { data: b64('Sundarkand 100') } },
+					{ mimeType: 'text/html', body: { data: b64('<div>प्रणाम</div><table border="1"><tr><th>Book</th><th>Qty</th></tr><tr><td>Sundarkand</td><td>100</td></tr></table><script>steal()</script>') } }] },
+				{ mimeType: 'application/pdf', filename: 'order-list.pdf', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="order-list.pdf"' }], body: { attachmentId: 'att-pdf', size: pdfBytes.length } },
+			] } }), { status: 200 });
+		}
+		return realFetch(url, init);
+	};
+	try {
+		const v = await call('GET', `/api/emails/message/${em.id}/view`);
+		assert.equal(v.status, 200, JSON.stringify(v.data));
+		assert.equal(v.data.html, true, 'the HTML version is fetched from Gmail');
+		assert.ok(v.data.doc.includes('<table') && v.data.doc.includes('<td>Sundarkand</td>') && v.data.doc.includes('प्रणाम'), 'table and Hindi shown as sent');
+		assert.ok(!/steal\(\)|<script/i.test(v.data.doc), 'no scripts');
+		const pdfA = v.data.attachments.find((a: any) => a.filename === 'order-list.pdf');
+		assert.ok(pdfA && pdfA.mimeType === 'application/pdf' && !pdfA.inline, 'the PDF attachment is listed');
+		await call('GET', `/api/emails/message/${em.id}/view`);
+		assert.equal(full, 1, 'fetched once, then kept');
+		const res = await handle(new Request(`http://x/api/emails/attachment/${em.id}/${pdfA.idx}`, { headers: { authorization: `Bearer ${token}` } }));
+		assert.equal(res.status, 200);
+		assert.match(res.headers.get('content-type') || '', /application\/pdf/);
+		assert.match(res.headers.get('content-disposition') || '', /^inline/, 'PDFs open in the preview');
+		assert.match(res.headers.get('content-security-policy') || '', /sandbox/);
+		assert.deepEqual(Buffer.from(await res.arrayBuffer()), pdfBytes, 'the PDF opens');
+		assert.equal((await call('GET', '/api/emails/message/abc/view')).status, 404);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		await q('delete from emails where id=$1', [em.id]); await q('delete from mailboxes where id=$1', [gmb.id]);
+	}
+}
+
+// ── Settings → Skills & Knowledge: pre-filled, on/off, versions, restore, Enhance with Claude; every call uses them ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const calls: { system: string; user: string; tools: boolean }[] = [];
+	let enhanceText = '';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		calls.push({ system, user, tools: !!body.tools });
+		if (body.tools) return claudeAnswer({ category: /Kalyan/i.test(user.slice(user.indexOf('Messages (oldest first)'))) ? 'kalyan' : 'retail_order', confidence: 0.9 });
+		if (/You improve the/.test(system)) return new Response(JSON.stringify({ content: [{ type: 'text', text: enhanceText }], usage: {} }), { status: 200 });
+		const facts = user.split('item and the {{PRICE_TABLE}} line):\n')[1] || 'ok';
+		return new Response(JSON.stringify({ content: [{ type: 'text', text: facts }], usage: {} }), { status: 200 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		const kb = await call('GET', '/api/kb');
+		assert.equal(kb.status, 200);
+		const by = (k: string) => kb.data.entries.find((e: any) => e.key === k);
+		assert.match(by('categories').body, /There must be an explicit request to purchase books in bulk/, 'pre-filled from the rules in the code');
+		assert.match(by('reply_rules').body, /Never use the words "quotation"/);
+		for (const k of ['tone', 'order_issues', 'kalyan_replies', 'free_books', 'bulk', 'policy_prices', 'branches', 'payment', 'freight', 'discount', 'kalyan_prices', 'links', 'corrections']) assert.ok(by(k), `pre-filled: ${k}`);
+		assert.match(by('payment').body, /305201010035092/, 'payment details linked to Master data'); assert.equal(by('payment').live, 'bank');
+		assert.match(by('branches').body, /Gorakhpur \(head office\)/);
+		assert.equal((await call('PUT', `/api/kb/${by('payment').id}`, { body: 'changed' })).status, 400, 'linked entries are read-only');
+
+		// edit the categories skill: a new version, and Claude reads it
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const e1 = await call('PUT', `/api/kb/${by('categories').id}`, { body: `${by('categories').body}\n- TESTRULE: a printing-press job enquiry is vendor.`, note: 'Added printing presses' });
+		assert.equal(e1.status, 200); assert.equal(e1.data.version, 2);
+		const kc = await send('kb.kalyan@example.com', 'Shyam', 'Kalyan renewal', 'Please tell me when my Kalyan subscription ends.');
+		calls.length = 0;
+		await analysePending(orgId, 10);
+		const an = calls.find((c) => c.tools)!;
+		assert.match(an.system, /TESTRULE: a printing-press job enquiry is vendor/, 'the edited skill is used');
+		assert.match(an.system, /Skills and knowledge from Gita Press/); assert.match(an.system, /Kalyan facts/, 'knowledge for reading emails');
+		assert.ok(!/Branch addresses/.test(an.system), 'knowledge for replies only is not sent with the analysis');
+		// versions and restore
+		const vs = await call('GET', `/api/kb/${by('categories').id}/versions`);
+		assert.equal(vs.data.length, 2); assert.equal(vs.data[0].note, 'Added printing presses'); assert.ok(vs.data[0].changed_by, 'who changed it');
+		const rs = await call('POST', `/api/kb/${by('categories').id}/restore`, { version: 1 });
+		assert.equal(rs.data.version, 3);
+		assert.ok(!/TESTRULE/.test((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'categories').body), 'restored');
+
+		// compose: the skills for that tab are sent; a skill switched off is not; knowledge for one tab only goes with that tab
+		const extra = await call('POST', '/api/kb', { kind: 'knowledge', category: 'kalyan', name: 'Kalyan office hours', body: 'KALYAN-HOURS: the Kalyan office answers the phone from 10 to 5.', groups: ['kalyan'], purposes: ['compose'] });
+		assert.equal(extra.status, 200);
+		await call('PUT', `/api/kb/${by('tone').id}`, { active: false });
+		await enrichPending(orgId, Date.now() + 60_000);
+		calls.length = 0;
+		await (await import('../server/email/compose')).composeDraft(kc.id);
+		const cp = calls.find((c) => !c.tools)!;
+		assert.ok(cp, 'Claude was asked to compose');
+		assert.match(cp.system, /KALYAN-HOURS/, 'knowledge for the Kalyan tab'); assert.match(cp.system, /Answering Kalyan enquiries/);
+		assert.ok(!/Answering order problems/.test(cp.system), 'skills for other tabs are not sent');
+		assert.ok(!/Tone and greeting/.test(cp.system), 'a skill switched off is not sent');
+		assert.match(cp.system, /Branch addresses/); assert.match(cp.system, /305201010035092/, 'live knowledge is current');
+		await call('PUT', `/api/kb/${by('tone').id}`, { active: true });
+		// any other Claude call (here: Mail Sage) gets them too
+		calls.length = 0;
+		const { askLLM } = await import('../server/ai/llm');
+		await askLLM(orgId, 'You answer questions about the email.', 'How many emails today?');
+		assert.match(calls[0].system, /Skills and knowledge from Gita Press/);
+
+		// Enhance with Claude: a proposal as a diff; nothing changes until approved
+		enhanceText = `${by('free_books').body}\n- Suggest the nearest branch, where the books can be bought.`;
+		const en = await call('POST', `/api/kb/${by('free_books').id}/enhance`, { request: 'Mention branches' });
+		assert.equal(en.status, 200, JSON.stringify(en.data));
+		assert.ok(en.data.diff.some((d: any) => d.type === 'add' && /nearest branch/.test(d.text)), 'the change is shown as added lines');
+		assert.deepEqual(en.data.warnings, [], 'every figure and quoted sentence kept');
+		assert.ok(!/nearest branch/.test((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'free_books').body), 'not applied before approval');
+		await call('PUT', `/api/kb/${by('free_books').id}`, { body: en.data.after, note: 'Enhanced with Claude: Mention branches' });
+		assert.match((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'free_books').body, /nearest branch/, 'applied once approved');
+		enhanceText = 'Books are free.';
+		const bad = await call('POST', `/api/kb/${by('free_books').id}/enhance`, {});
+		assert.ok(bad.data.warnings.length > 0, 'a proposal that drops the exact wording is flagged');
+		// corrections switched off: no examples in the analysis
+		await call('PUT', `/api/kb/${by('corrections').id}`, { active: false });
+		await q("update conversations set analysis_version=0, ai_retry_at=null where id=$1", [kc.id]);
+		calls.length = 0;
+		await analysePending(orgId, 10);
+		assert.ok(calls.filter((c) => c.tools).every((c) => !/Corrections made by Gita Press staff/.test(c.user)));
+		await call('PUT', `/api/kb/${by('corrections').id}`, { active: true });
+		assert.equal((await call('DELETE', `/api/kb/${by('tone').id}`)).status, 400, 'pre-filled entries are switched off, not deleted');
+		assert.equal((await call('DELETE', `/api/kb/${extra.data.id}`)).status, 200);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
 // ── Delete emails: AI-analysed, not AI-analysed, or both; nothing else is touched ──
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);
 	assert.ok(convs.length >= 3);
-	await q("update conversations set analysis_model='gemini-3.5-flash-lite', needs_analysis=false where id = any($1)", [convs.slice(0, 2).map((c: any) => c.id)]);
+	await q("update conversations set analysis_model='claude-haiku-5-5', needs_analysis=false where id = any($1)", [convs.slice(0, 2).map((c: any) => c.id)]);
 	await q("update conversations set analysis_model=null, needs_analysis=true where org_id=$1 and not (id = any($2))", [orgId, convs.slice(0, 2).map((c: any) => c.id)]);
 	const allThreads = (await one<any>('select count(*)::int n from conversations where org_id=$1', [orgId])).n;
 	const counts = await call('GET', '/api/system/delete-emails');

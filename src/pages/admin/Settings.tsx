@@ -13,6 +13,8 @@ import Users from './Users';
 import Processing from './Processing';
 import Audit from './Audit';
 import AiSettings from './AiSettings';
+import Documents from './Documents';
+import SkillsKnowledge from './SkillsKnowledge';
 import { COLORS, ago } from '../../lib/format';
 
 const Status = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string }) => (
@@ -71,7 +73,9 @@ type Role = 'viewer' | 'analyst' | 'manager' | 'admin';
 const TABS: { v: string; l: string; min: Role }[] = [
 	{ v: 'general', l: 'General', min: 'manager' },
 	{ v: 'replies', l: 'Reply drafts and signature', min: 'manager' },
+	{ v: 'documents', l: 'Documents', min: 'analyst' },
 	{ v: 'ai', l: 'AI', min: 'admin' },
+	{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst' },
 	{ v: 'emails', l: 'Emails', min: 'analyst' },
 	{ v: 'questions', l: 'Pending questions', min: 'analyst' },
 	{ v: 'reasons', l: 'Reasons for contacting', min: 'manager' },
@@ -109,7 +113,9 @@ export default function Settings() {
 			<div className="settings-tab">
 				{tab === 'general' && <OrgSettings part="general" />}
 				{tab === 'replies' && <OrgSettings part="replies" />}
+				{tab === 'documents' && <Documents />}
 				{tab === 'ai' && <AiSettings />}
+				{tab === 'kb' && <SkillsKnowledge />}
 				{tab === 'emails' && <EmailRules />}
 				{tab === 'questions' && <PendingQuestions />}
 				{tab === 'autosend' && <AutoSend />}
@@ -138,7 +144,7 @@ function useOrgForm() {
 			body: {
 				name: form.name,
 				internalDomains: form.internalDomains.split(',').map((d: string) => d.trim()).filter(Boolean),
-				settings: { slaHours: form.slaHours, piiRedaction: form.piiRedaction, retentionDays: form.retentionDays, analysisWindowDays: form.analysisWindowDays, ignoreAutomated: form.ignoreAutomated, autoDrafts: form.autoDrafts, replyKnowledge: form.replyKnowledge, replySignature: form.replySignature, replySignatureHi: form.replySignatureHi, replyLogo: form.replyLogo, defaultBackfillDays: form.defaultBackfillDays, replyFooter: form.replyFooter },
+				settings: { slaHours: form.slaHours, piiRedaction: form.piiRedaction, retentionDays: form.retentionDays, analysisWindowDays: form.analysisWindowDays, ignoreAutomated: form.ignoreAutomated, autoDrafts: form.autoDrafts, replyKnowledge: form.replyKnowledge, replySignature: form.replySignature, replySignatureHi: form.replySignatureHi, replyLogo: form.replyLogo, defaultBackfillDays: form.defaultBackfillDays, replyFooter: form.replyFooter, purchaseLinks: form.purchaseLinks },
 			},
 		}),
 		onSuccess: () => { qc.invalidateQueries(); toast('Settings saved'); setDirty(false); },
@@ -251,6 +257,9 @@ function SignatureCard({ form, set, admin }: { form: any; set: (p: any) => void;
 					<Switch checked={form.replyLogo !== false} onChange={(v) => admin && set({ replyLogo: v })} label="Show the Gita Press logo beside the signature" />
 					<Switch checked={form.replyFooter !== false} onChange={(v) => admin && set({ replyFooter: v })} label="Add the address, phone and email of the reader's branch (or the head office) and the website" />
 					<span className="xs faint">Branch addresses are in <a href="/admin/master?sub=locations">Master data → Locations</a>.</span>
+					<div className="field mt-8"><label>Website for ordering (in every purchase reply)</label><input className="input" disabled={!admin} placeholder="https://www.gitapress.org" value={form.purchaseLinks?.website ?? ''} onChange={(e) => set({ purchaseLinks: { ...(form.purchaseLinks || {}), website: e.target.value.trim() } })} /></div>
+					<div className="field"><label>Amazon store link (in every purchase reply)</label><input className="input" disabled={!admin} placeholder="https://www.amazon.in/…" value={form.purchaseLinks?.amazon ?? ''} onChange={(e) => set({ purchaseLinks: { ...(form.purchaseLinks || {}), amazon: e.target.value.trim() } })} />
+						<span className="hint">Replies about buying books end with these links. Leave Amazon empty to give only the website.</span></div>
 				</div>
 				<div className="col gap-8">
 					<div className="row-between"><b className="small">Preview of a sent reply</b><Segmented value={hindi ? 'hi' : 'en'} options={[{ v: 'en', l: 'English' }, { v: 'hi', l: 'हिन्दी' }]} onChange={(v) => setHindi(v === 'hi')} /></div>
@@ -270,7 +279,7 @@ function SystemStatus() {
 			<Card title="System status" accent={COLORS.teal}>
 				{!d ? <Loader /> : (
 					<>
-						<Status ok={d.ai.provider !== 'heuristic' || d.ai.rules} label="AI analysis" detail={d.ai.provider === 'heuristic' ? (d.ai.rules ? 'Rules only (chosen in Settings → AI)' : 'No AI set up: every email waits for the AI. Choose Gemini or Claude in Settings → AI') : `${d.ai.provider} · ${d.ai.model}`} />
+						<Status ok={d.ai.provider !== 'heuristic' || d.ai.rules} label="AI analysis" detail={d.ai.provider === 'heuristic' ? (d.ai.rules ? 'Rules only (chosen in Settings → AI)' : 'No AI set up: every email waits for the AI. Set up Claude in Settings → AI') : `${d.ai.provider} · ${d.ai.model}`} />
 						<Status ok={d.mailer !== 'none'} label="Email delivery for alerts and reports" detail={d.mailer === 'none' ? 'Not configured' : d.mailer} />
 						<Status ok={d.connectors.googleWorkspace} label="Google Workspace shared mailboxes" detail={d.connectors.googleWorkspace ? d.connectors.googleServiceAccount : 'Set GOOGLE_SERVICE_ACCOUNT_JSON'} />
 						<Status ok={d.connectors.google} label="Sign in with Google and own Gmail" detail={d.connectors.google ? 'Enabled' : 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET'} />

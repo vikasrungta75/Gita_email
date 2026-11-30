@@ -15,7 +15,7 @@ import { one, q } from '../db';
 import { signatureSettings } from './signature';
 import { readySql } from '../ai/llm';
 import { getOrg } from '../settings';
-import { upsertDraft } from '../drafts';
+import { upsertFactsDraft } from '../drafts';
 import { stockContext, currentStock } from '../stock/stock';
 import { HQ_KEY, locationLabel, placeInText, BY_KEY, isAbroad, nearestBranch, type Place } from '../directory';
 import { getMappings, phone10 } from '../uploads/common';
@@ -23,6 +23,9 @@ import { normCode } from '../master/books';
 import { getMaster, quoteTotals, bankText, postageFor } from '../master/values';
 import { SIZE_HI } from '../master/suchi';
 import { kalyanYearOf } from '../kalyan/year';
+import { groupFor, type GitaAnalysis } from '../ai/gita';
+import { PRICE_TOKEN, kindFor, matchTitles, priceTable, type PriceItem, type PriceTable } from './prices';
+import { FREE_BOOKS_EN, FREE_BOOKS_HI, purchaseLinks } from './replyRules';
 import { emailConfig, factsFor, baseLevelFor, workingDaysSince, FACTS, LEVELS, type EmailConfig, type GroupKey, type Level } from './config';
 
 // ── text helpers ────────────────────────────────────────────────────────────
@@ -79,6 +82,16 @@ export function greetingName(name: string): string {
 // ── classification ─────────────────────────────────────────────────────────
 const NOT_FOR_REPLY_GROUPS = new Set(['notifications', 'internal', 'vendor_partner']);
 
+/**
+ * The tab for an email. With Claude, its category is used as it is (see server/ai/gita.ts); the rules below are
+ * only for the rules engine, when it is chosen in Settings → AI.
+ */
+export function placeEmail(conv: any, text: string, cfg: EmailConfig, abroad: boolean): { group: GroupKey; subTags: string[]; notForReply: boolean | null } {
+	const g: GitaAnalysis | null = conv.ai_extract && conv.ai_extract.category ? conv.ai_extract : null;
+	if (g) { const r = groupFor(g); return { group: r.group as GroupKey, subTags: r.subTags, notForReply: r.notForReply }; }
+	return { ...classify(conv, text, cfg, abroad), notForReply: null };
+}
+
 export function classify(conv: any, text: string, cfg: EmailConfig, abroad: boolean): { group: GroupKey; subTags: string[] } {
 	const bc = conv.business_category || '';
 	const sub = conv.subcategory || '';
@@ -94,7 +107,7 @@ export function classify(conv: any, text: string, cfg: EmailConfig, abroad: bool
 	if (abroad || purposes.includes('international') || sub === 'international') return { group: 'international', subTags: [] };
 	if (bc === 'kalyan' || purposes.includes('kalyan')) return { group: 'kalyan', subTags: kalyanSub() };
 	if (bc === 'sales_proposal' || purposes.includes('bulk_order') || purposes.includes('dealer')) return { group: 'bulk_order', subTags: [] };
-	const issue = (tag: string) => ({ group: 'order_issues' as GroupKey, subTags: [tag] });
+	const issue = (tag: string) => (tag === 'tracking' ? { group: 'order_status' as GroupKey, subTags: [] } : { group: 'order_issues' as GroupKey, subTags: [tag] });
 	if (bc === 'book_orders') {
 		if (sub === 'order_status') return issue(has(/not (yet )?(received|arrived|delivered)|नहीं मिल|नही मिल/) ? 'not_received' : 'tracking');
 		if (sub === 'payment_issue') return issue('payment_refund');
@@ -160,7 +173,8 @@ interface Ctx {
 }
 
 async function findOrder(c: Ctx) {
-	const ids = c.answers.order ? [c.answers.order.trim().toUpperCase()] : orderIdsIn(c.text);
+	const fromAi = ((c.conv.ai_extract?.order_numbers || []) as string[]).map((x) => x.trim().toUpperCase().replace(/[\s-]/g, '_')).filter((x) => /\d{4,}/.test(x));
+	const ids = c.answers.order ? [c.answers.order.trim().toUpperCase()] : [...new Set([...orderIdsIn(c.text), ...fromAi])];
 	for (const id of ids) {
 		const variants = [id, id.replace(/^GPHO_?/, 'GPHO_'), id.replace(/^GPHO_?/, 'GPHO')];
 		const o = await one<any>(`select * from orders where org_id=$1 and (order_key = any($2::text[]) or mongo_id=$3) order by updated_at desc limit 1`, [c.orgId, variants, id.toLowerCase()]);
@@ -175,7 +189,8 @@ async function findOrder(c: Ctx) {
 }
 
 async function findKalyan(c: Ctx) {
-	const asked = c.answers.custno ? [c.answers.custno.trim().replace(/^[A-Z]+-/i, '')] : custnosIn(c.text);
+	const fromAi = ((c.conv.ai_extract?.kalyan_numbers || []) as string[]).map((x) => x.trim().replace(/^[A-Z]+-/i, '')).filter((x) => /^\d{1,7}$/.test(x));
+	const asked = c.answers.custno ? [c.answers.custno.trim().replace(/^[A-Z]+-/i, '')] : [...new Set([...custnosIn(c.text), ...fromAi])];
 	let custno: string | null = null;
 	for (const n of asked) {
 		const hit = await one<any>(
@@ -202,41 +217,26 @@ export const kalyanYear = (cfg: EmailConfig, now = new Date()) => kalyanYearOf(c
 
 interface BookLine { code: string; title: string; hindi: string | null; qty: number; qtyKnown: boolean; price: number | null; priceFrom: string; hqQty: number | null; near: { label: string; qty: number } | null; links: string[]; size: string | null; stockAsOf: string | null }
 
-async function findBooks(c: Ctx, needBulkQty: boolean): Promise<{ lines: BookLine[]; nearest: string | null; abroad: boolean; uncertain: string[] }> {
-	const asked = c.answers.books ? parseBooksAnswer(c.answers.books) : [];
-	const fromText = asked.length ? asked : booksWithQty(c.text);
+/** The books for the price table: as staff edited the table, typed as an answer, read by Claude, or codes in the text. */
+async function booksForReply(c: Ctx): Promise<{ items: PriceItem[]; unmatched: string[]; uncertain: string[]; edited: boolean }> {
+	if (c.conv.price_items_edited && Array.isArray(c.conv.price_items)) return { items: c.conv.price_items, unmatched: [], uncertain: [], edited: true };
+	if (c.answers.books) return { items: parseBooksAnswer(c.answers.books).map((b) => ({ code: b.code, qty: b.qty ?? 1, qty_stated: b.qty !== null })), unmatched: [], uncertain: [], edited: false };
+	const g: GitaAnalysis | null = c.conv.ai_extract?.books ? c.conv.ai_extract : null;
+	if (g && g.books.length) {
+		const m = await matchTitles(c.orgId, g.books);
+		// codes with quantities in the text add anything Claude's titles did not match
+		for (const b of booksWithQty(c.text)) if (!m.items.some((i) => i.code === b.code)) m.items.push({ code: b.code, qty: b.qty ?? 1, qty_stated: b.qty !== null });
+		return { ...m, uncertain: [], edited: false };
+	}
+	const fromText = booksWithQty(c.text);
 	const ctx = await stockContext(c.orgId, c.text, c.place);
-	const cur = await currentStock(c.orgId);
-	const codes = new Map<string, number | null>();
-	for (const b of fromText) codes.set(b.code, b.qty);
-	if (!asked.length) for (const b of ctx.books) if (b.certain && !codes.has(b.code)) codes.set(b.code, null);
-	const uncertain = asked.length ? [] : ctx.books.filter((b) => !b.certain && !codes.has(b.code)).map((b) => b.code);
-	const list = [...codes.keys()].slice(0, 25);
-	const meta = list.length ? await q<any>(`select code, name, hindi_title, suchi_title, suchi_price::float as suchi_price, mrp::float as mrp, gitapress_url, amazon_url, size_en from book_titles where org_id=$1 and code = any($2::text[])`, [c.orgId, list]) : [];
-	const byCode = new Map(meta.map((m) => [m.code, m]));
-	const nearKey = ctx.nearKey;
-	const lines: BookLine[] = list.map((code) => {
-		const m = byCode.get(code);
-		const s = cur.books.get(code);
-		const hq = s?.locs.get(HQ_KEY);
-		const near = nearKey ? s?.locs.get(nearKey) : undefined;
-		const batchPrice = hq?.price ?? null;
-		const price = m?.suchi_price ?? m?.mrp ?? batchPrice ?? null;
-		const qty = codes.get(code);
-		return {
-			code, title: m?.name || s?.name || m?.suchi_title || `Code ${code}`, hindi: m?.hindi_title || (m?.suchi_title && /[ऀ-ॿ]/.test(m.suchi_title) ? m.suchi_title : null),
-			qty: qty ?? 1, qtyKnown: qty !== null && qty !== undefined, price, priceFrom: m?.suchi_price ? 'book list' : m?.mrp ? 'price list' : batchPrice ? 'Gorakhpur batch' : '',
-			hqQty: cur.asOf[HQ_KEY] ? (hq?.qty ?? 0) : null,
-			near: nearKey && cur.asOf[nearKey] ? { label: locationLabel(nearKey), qty: near?.qty ?? 0 } : null,
-			links: [m?.gitapress_url, m?.amazon_url].filter(Boolean), size: m?.size_en || null, stockAsOf: cur.asOf[HQ_KEY] || null,
-		};
-	});
-	void needBulkQty;
-	return { lines, nearest: nearKey, abroad: ctx.abroad, uncertain };
+	const items: PriceItem[] = fromText.map((b) => ({ code: b.code, qty: b.qty ?? 1, qty_stated: b.qty !== null }));
+	for (const b of ctx.books) if (b.certain && !items.some((i) => i.code === b.code)) items.push({ code: b.code, qty: 1, qty_stated: false });
+	return { items: items.slice(0, 25), unmatched: [], uncertain: ctx.books.filter((b) => !b.certain && !items.some((i) => i.code === b.code)).map((b) => b.code), edited: false };
 }
 
 // ── composing the reply ───────────────────────────────────────────────────
-interface Built { facts: Fact[]; questions: Question[]; body: string | null; bulk?: { items: any[]; totals: any } }
+interface Built { facts: Fact[]; questions: Question[]; body: string | null; bulk?: { items: any[]; totals: any }; table?: PriceTable }
 
 export async function buildReply(c: Ctx): Promise<Built> {
 	const facts: Fact[] = [];
@@ -244,7 +244,8 @@ export async function buildReply(c: Ctx): Promise<Built> {
 	const H = c.hindi;
 	const L = (en: string, hi: string) => (H ? hi : en);
 	const needed = factsFor(c.cfg, c.group, c.subTags);
-	const sigs = signatureSettings((await getOrg(c.orgId)).settings as any);
+	const orgSettings = (await getOrg(c.orgId)).settings as any;
+	const sigs = signatureSettings(orgSettings);
 	const sig = H ? sigs.hi : sigs.en;
 	const first = greetingName(c.sender.name || '');
 	const greeting = H ? `आदरणीय ${first ? `${first} जी` : 'महोदय/महोदया'},` : `Dear ${first || 'Sir/Madam'},`;
@@ -282,11 +283,11 @@ export async function buildReply(c: Ctx): Promise<Built> {
 		return put('bank', bankText(b, H, international), 'Bank details (master data)');
 	};
 
-	// ── Book order issues ──
-	if (c.group === 'order_issues') {
+	// ── Order status / tracking, and book order issues ──
+	if (c.group === 'order_issues' || c.group === 'order_status') {
 		const found = await findOrder(c);
 		const o = found?.order;
-		const tag = c.subTags[0] || 'others';
+		const tag = c.group === 'order_status' ? 'tracking' : c.subTags[0] || 'others';
 		parts.push(L(
 			{ not_received: 'We are sorry that your books have not reached you yet. Here are the details of your order:', damaged_wrong: 'We are very sorry that the books did not reach you in proper condition. Here are the details of your order:', tracking: 'Thank you for your email. Here are the details of your order:', payment_refund: 'Thank you for writing to us about the payment. Here are the details of your order:', cancellation: 'Thank you for your email about cancelling your order. Here are the details:' }[tag] || 'Thank you for your email. Here are the details of your order:',
 			{ not_received: 'खेद है कि आपकी पुस्तकें अभी तक आपको नहीं मिली हैं। आपके ऑर्डर का विवरण इस प्रकार है:', damaged_wrong: 'हमें खेद है कि पुस्तकें आपको ठीक स्थिति में नहीं मिलीं। आपके ऑर्डर का विवरण इस प्रकार है:', tracking: 'आपके पत्र के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:', payment_refund: 'भुगतान के विषय में लिखने के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:', cancellation: 'ऑर्डर निरस्त करने के विषय में आपके पत्र के लिए धन्यवाद। विवरण इस प्रकार है:' }[tag] || 'आपके पत्र के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:',
@@ -364,61 +365,64 @@ export async function buildReply(c: Ctx): Promise<Built> {
 		}
 	}
 
-	// ── New orders (retail, bulk) and international ──
+	// ── New orders (retail, bulk) and international: the price table ──
 	let bulk: Built['bulk'];
+	let table: PriceTable | undefined;
 	if (c.group === 'retail_order' || c.group === 'bulk_order' || c.group === 'international') {
 		const intl = c.group === 'international';
-		const b = await findBooks(c, c.group === 'bulk_order');
 		const isBulk = c.group === 'bulk_order';
-		const booksOk = b.lines.length > 0 && (!isBulk || b.lines.every((l) => l.qtyKnown));
-		put('books', booksOk ? b.lines.map((l) => `${l.code} × ${l.qty}`).join(', ') : null, 'the email', 'books',
-			b.lines.length && isBulk ? `Quantities for ${b.lines.filter((l) => !l.qtyKnown).map((l) => l.code).join(', ')} — type codes with quantities (e.g. ${b.lines[0].code} x 10)` : b.uncertain.length ? `Which book(s)? Possible: ${b.uncertain.join(', ')}. Type codes with quantities (e.g. 6 x 10)` : undefined);
-		parts.push(L(isBulk ? 'Thank you for your enquiry. The details for the books you asked about are:' : 'Thank you for your email. The books you asked about:', isBulk ? 'आपकी पूछताछ के लिए धन्यवाद। आपके द्वारा पूछी गई पुस्तकों का विवरण इस प्रकार है:' : 'आपके पत्र के लिए धन्यवाद। आपके द्वारा पूछी गई पुस्तकें:'));
-		if (!b.lines.length) parts.push(ask(FACTS.books.question));
-		let value = 0, priceMissing = false;
-		const lines: string[] = [];
-		for (const l of b.lines) {
-			const name = H && l.hindi ? l.hindi : l.title;
-			const av = l.hqQty === null ? null
-				: `${l.hqQty > 0 ? L(`available at Gorakhpur (${copies(l.hqQty)})`, `गोरखपुर में उपलब्ध (${copies(l.hqQty)})`) : L('currently out of stock at Gorakhpur', 'गोरखपुर में अभी उपलब्ध नहीं')}${!intl && l.near ? `; ${l.near.qty > 0 ? L(`${l.near.label} branch: ${copies(l.near.qty)}`, `${BY_KEY.get(b.nearest!)?.city_hi || l.near.label} शाखा: ${copies(l.near.qty)}`) : L(`${l.near.label} branch: out of stock`, `${BY_KEY.get(b.nearest!)?.city_hi || l.near.label} शाखा: उपलब्ध नहीं`)}` : ''}`;
-			const avText = put('availability', av, `stock as of ${l.stockAsOf || '–'}`, `availability:${l.code}`, `Stock for code ${l.code} is not uploaded — is it available, and how many copies?`);
-			const prText = put('price', l.price !== null ? inr(l.price) : null, l.priceFrom, `price:${l.code}`, `Price of code ${l.code}`);
-			if (l.price === null) priceMissing = true; else value += l.price * l.qty;
-			lines.push(`- ${L('Code', 'कोड')} ${l.code}, ${name}${l.size ? ` (${H ? SIZE_HI[l.size] || l.size : l.size})` : ''}: ${avText}; ${L('price', 'मूल्य')} ${prText}${l.qtyKnown || isBulk ? ` × ${l.qty}` : ''}`);
-			if (!intl && c.group === 'retail_order') {
-				const links = l.links.length ? l.links.join(' , ') : null;
-				lines.push(`  ${L('Buy online', 'ऑनलाइन खरीदें')}: ${put('buy_links', links, 'Book links', `links:${l.code}`, `gitapress.org or Amazon link for code ${l.code}`)}`);
+		const free = c.group === 'retail_order' && c.subTags.includes('free_books');
+		const src = await booksForReply(c);
+		table = await priceTable(c.orgId, src.items, { kind: kindFor(c.group), place: c.place, edited: src.edited, unmatched: src.unmatched });
+		const t = table;
+		put('books', t.lines.length ? t.lines.map((l) => `${l.code} × ${l.qty}`).join(', ') : null, src.edited ? 'the price table' : 'the email', 'books',
+			src.unmatched.length ? `Which book(s)? Not found in the book list: ${src.unmatched.join(', ')}. Type codes with quantities (e.g. 6 x 10), or add them in the price table` : src.uncertain.length ? `Which book(s)? Possible: ${src.uncertain.join(', ')}. Type codes with quantities (e.g. 6 x 10)` : undefined);
+		if (free) parts.push(L(FREE_BOOKS_EN, FREE_BOOKS_HI));
+		parts.push(L(free ? 'The books you asked about:' : isBulk ? 'Thank you for your enquiry. The prices of the books you asked about are:' : 'Thank you for your email. The prices of the books you asked about are:',
+			free ? 'आपके द्वारा पूछी गई पुस्तकें:' : isBulk ? 'आपकी पूछताछ के लिए धन्यवाद। आपके द्वारा पूछी गई पुस्तकों का मूल्य इस प्रकार है:' : 'आपके पत्र के लिए धन्यवाद। आपके द्वारा पूछी गई पुस्तकों का मूल्य इस प्रकार है:'));
+		if (!t.lines.length) parts.push(ask(FACTS.books.question));
+		else {
+			parts.push(PRICE_TOKEN);
+			// prices: from the book list; a missing one is asked (yellow) and blocks Send
+			for (const l of t.lines) put('price', l.unit !== null ? inr(l.unit) : null, l.priceFrom, `price:${l.code}`, `Price of code ${l.code} (${l.title})`);
+			const unknown = t.lines.filter((l) => l.unit === null);
+			if (unknown.length) parts.push(unknown.map((l) => `${L('Price of', 'मूल्य')} ${H && l.hindi ? l.hindi : l.title}: ${ask(`Price of code ${l.code} (${l.title})`)}`).join('\n'));
+			// availability without counts
+			const avail = t.lines.map((l) => {
+				const name = H && l.hindi ? l.hindi : l.title;
+				const v = l.available === null ? null : l.available ? L('Available', 'उपलब्ध') : L('Currently unavailable', 'अभी उपलब्ध नहीं');
+				return `${name}: ${put('availability', v, `stock as of ${t.stockAsOf || '–'}`, `availability:${l.code}`, `Stock for code ${l.code} is not uploaded — is it available?`)}`;
+			});
+			parts.push(`${L('Availability', 'उपलब्धता')}:\n${avail.join('\n')}`);
+			const atBranch = t.lines.filter((l) => l.branch);
+			if (atBranch.length) {
+				const br = atBranch[0];
+				parts.push(L(`${atBranch.length === t.lines.length ? 'These books are' : atBranch.map((l) => l.title).join(', ') + (atBranch.length > 1 ? ' are' : ' is')} also available at our ${br.branch} branch.`,
+					`${atBranch.length === t.lines.length ? 'ये पुस्तकें' : atBranch.map((l) => l.hindi || l.title).join(', ')} हमारी ${br.branchHi} शाखा में भी उपलब्ध ${atBranch.length > 1 || atBranch.length === t.lines.length ? 'हैं' : 'है'}।`));
 			}
-		}
-		if (lines.length) parts.push(lines.join('\n'));
-		if (b.lines.length) {
-			const d = await getMaster(c.orgId, 'discount');
-			const f = await getMaster(c.orgId, 'freight');
-			const totals = quoteTotals(d, f, value, { discount: isBulk, international: intl });
-			const rows: string[] = [];
-			if (!priceMissing) {
-				rows.push(`${L('Book value', 'पुस्तकों का मूल्य')}: ${ok(inr(totals.bookValue))}`);
-				if (isBulk) put('discount', totals.discount.amount ? `${totals.discount.label} = ${inr(totals.discount.amount)}` : L('no discount below ₹2,001', '₹2,001 से कम पर छूट नहीं'), 'Discount details (master data)');
-				if (isBulk) rows.push(`${L('Discount', 'छूट')}: ${ok(totals.discount.amount ? `${totals.discount.label} = − ${inr(totals.discount.amount)}` : L('none (applies from ₹2,001)', 'नहीं (₹2,001 से लागू)'))}`);
-				if (!intl) {
-					const p = postageFor(f, totals.bookValue);
-					rows.push(`${L('Postage', 'डाक खर्च')}: ${put('postage', p === 0 ? L('free (order above ₹1,000)', 'निःशुल्क (₹1,000 से अधिक)') : inr(p), 'Freight charges (master data)')}`);
-					rows.push(`${L('Total payable', 'कुल देय राशि')}: ${ok(inr(totals.total))}`);
-				} else {
-					const intlRate = f.international || null;
-					rows.push(`${L('International shipping', 'विदेश भेजने का खर्च')}: ${put('intl_shipping', intlRate, 'Freight charges (master data)')}`);
-				}
+			if (!t.missing.length) {
+				if (isBulk) put('discount', t.discount?.amount ? `${t.discount.label} = ${inr(t.discount.amount)}` : L('no discount below ₹2,001', '₹2,001 से कम पर छूट नहीं'), 'Discount details (master data)');
+				if (!intl) put('postage', t.postage === 0 ? L('free (order above ₹1,000)', 'निःशुल्क (₹1,000 से अधिक)') : inr(t.postage), 'Freight charges (master data)');
 			} else {
 				if (isBulk) put('discount', null, null, 'discount', 'Discount (needs the price of every book first)');
 				if (!intl) put('postage', null, null, 'postage', 'Postage (needs the price of every book first)');
 			}
-			if (rows.length) parts.push(rows.join('\n'));
-			if (isBulk) bulk = { items: b.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.price, available: l.hqQty })), totals: priceMissing ? null : totals };
+			if (intl) {
+				const f = await getMaster(c.orgId, 'freight');
+				parts.push(`${L('International shipping', 'विदेश भेजने का खर्च')}: ${put('intl_shipping', f.international || null, 'Freight charges (master data)')}`);
+			}
+			if (isBulk) bulk = { items: t.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.unit, available: l.available })), totals: t.missing.length ? null : { bookValue: t.bookValue, discount: t.discount, postage: t.postage, total: t.total } };
 		}
-		parts.push(intl
-			? L('Books are sent abroad only from Gorakhpur. Payment can be made by bank transfer to:', 'विदेश में पुस्तकें केवल गोरखपुर से भेजी जाती हैं। भुगतान बैंक द्वारा इस खाते में कर सकते हैं:')
-			: L('Payment can be made by bank transfer to:', 'भुगतान बैंक द्वारा इस खाते में कर सकते हैं:'));
-		parts.push(await bankBlock(intl));
+		// the website and Amazon links (Settings → Reply drafts), in every purchase reply
+		const links = purchaseLinks(orgSettings);
+		const linkText = [links.website && L(`our website ${links.website}`, `हमारी वेबसाइट ${links.website}`), links.amazon && L(`Amazon ${links.amazon}`, `अमेज़न ${links.amazon}`)].filter(Boolean).join(L(' or on ', ' या '));
+		if (!intl || links.website) parts.push(`${L('You can also order online on', 'आप ऑनलाइन भी मँगा सकते हैं:')} ${put('buy_links', linkText || null, 'Settings → Reply drafts', 'buy_links', 'Website and Amazon links for ordering (Settings → Reply drafts)')}${L('.', '।')}`);
+		if (!free || t.lines.length) {
+			parts.push(intl
+				? L('Books are sent abroad only from Gorakhpur. Payment can be made by bank transfer to:', 'विदेश में पुस्तकें केवल गोरखपुर से भेजी जाती हैं। भुगतान बैंक द्वारा इस खाते में कर सकते हैं:')
+				: L('Payment can be made by bank transfer to:', 'भुगतान बैंक द्वारा इस खाते में कर सकते हैं:'));
+			parts.push(await bankBlock(intl));
+		}
 	}
 
 	// make sure every needed fact appears in the list (found or not)
@@ -427,7 +431,7 @@ export async function buildReply(c: Ctx): Promise<Built> {
 	// the signature usually starts with its own closing ("Regards,"): then no second one is added
 	const closing = /^(regards|with regards|yours|thanks|thank you|warm regards|sincerely|सादर|धन्यवाद|भवदीय)/i.test(sig) ? '' : L('With regards and best wishes,', 'सादर शुभकामनाओं सहित,');
 	const body = [greeting, '', ...parts.flatMap((p) => [p, '']), ...(closing ? [closing] : []), sig].join('\n').replace(/\n{3,}/g, '\n\n');
-	return { facts, questions, body, bulk };
+	return { facts, questions, body, bulk, table };
 }
 
 // ── one conversation ──────────────────────────────────────────────────────
@@ -441,9 +445,11 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 	const text = inbound.map((e) => `${e.subject}\n${e.body_clean || e.body_text || ''}`).reverse().join('\n\n').slice(0, 20000);
 	const answers: Record<string, string> = conv.answers || {};
 	// not for reply: internal, automated and supplier mail (staff can move it back)
-	const nfr = conv.not_for_reply_locked ? conv.not_for_reply : !lastIn || !!conv.is_internal || !!conv.is_automated || NOT_FOR_REPLY_GROUPS.has(conv.business_category || '');
+
 	const place: Place = { text };
+	const aiPlace = conv.ai_extract?.customer || {};
 	if (answers.location) Object.assign(place, PIN_RE.test(answers.location) ? { pin: answers.location.match(PIN_RE)![1] } : { city: answers.location });
+	else if (aiPlace.city || aiPlace.pin) Object.assign(place, { city: aiPlace.city || null, pin: aiPlace.pin || null, state: aiPlace.state || null, country: aiPlace.country || null });
 	else {
 		const pin = text.match(PIN_RE)?.[1];
 		if (pin) place.pin = pin;
@@ -451,9 +457,13 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 		if (named) place.city = BY_KEY.get(named)?.city || named;
 	}
 	const abroad = isAbroad(place) || /\b(usa|u\.s\.a|united states|uk|united kingdom|canada|australia|nepal|singapore|dubai|uae|germany|new zealand|south africa|mauritius|fiji)\b/i.test(text.slice(0, 4000)) && !/india/i.test(text.slice(0, 300));
-	const auto = conv.group_locked ? { group: conv.primary_group as GroupKey, subTags: conv.sub_tags || [] } : classify(conv, text, cfg, abroad);
+	const placed = placeEmail(conv, text, cfg, abroad);
+	const auto = conv.group_locked ? { group: conv.primary_group as GroupKey, subTags: conv.sub_tags || [] } : placed;
+	// not for reply: internal, automated and supplier mail, and vendors (staff can move it back)
+	const nfr = conv.not_for_reply_locked ? conv.not_for_reply
+		: !lastIn || !!conv.is_internal || !!conv.is_automated || (conv.group_locked ? auto.group === 'vendor' : placed.notForReply ?? NOT_FOR_REPLY_GROUPS.has(conv.business_category || ''));
 	const standing = new Map((await q<any>('select question_key, answer from standing_answers where org_id=$1', [conv.org_id])).map((r) => [r.question_key, r.answer]));
-	const c: Ctx = { orgId: conv.org_id, conv, cfg, group: auto.group, subTags: auto.subTags, text, hindi: isHindi(lastIn?.body_clean || lastIn?.body_text || ''), sender: { address: lastIn?.from_address || '', name: lastIn?.from_name || '' }, answers, standing, place };
+	const c: Ctx = { orgId: conv.org_id, conv, cfg, group: auto.group, subTags: auto.subTags, text, hindi: conv.ai_extract?.language === 'hi' || (conv.ai_extract?.language !== 'en' && isHindi(lastIn?.body_clean || lastIn?.body_text || '')), sender: { address: lastIn?.from_address || '', name: lastIn?.from_name || '' }, answers, standing, place };
 	// a lookup the reader's text did not give, but staff typed, comes from answers (order, custno, books, location)
 	let built: Built = { facts: [], questions: [], body: null };
 	if (!nfr) {
@@ -466,12 +476,15 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 	const level = conv.criticality_locked ? conv.criticality : nfr ? 'low' : criticality(cfg, c.group, c.subTags, conv, text, waiting);
 
 	// the draft: composed from the facts for the five data groups; Others keeps the analysis draft
-	if (!nfr && built.body && conv.awaiting_reply) await upsertDraft({ ...conv }, true, built.body, 'gitamail-facts');
+	if (!nfr && built.body && conv.awaiting_reply) await upsertFactsDraft({ ...conv }, built.body);
 	const draft = await one<any>('select body, status, edited from reply_drafts where conversation_id=$1', [conversationId]);
 	const open = draft ? (draft.body.match(/\[\[\s*provide\s*:/gi) || []).length : 0;
 	const sentLater = conv.last_outbound_at && conv.last_inbound_at && new Date(conv.last_outbound_at) >= new Date(conv.last_inbound_at);
 	const status = nfr ? 'not_for_reply' : draft?.status === 'queued' ? 'queued' : draft?.status === 'sent' || (!conv.awaiting_reply && sentLater) ? 'sent'
 		: (completeness ?? 0) >= 100 && open === 0 && draft ? 'ready' : 'pending';
+	if (built.table && !conv.price_items_edited) {
+		await q('update conversations set price_items=$2, price_unmatched=$3 where id=$1', [conversationId, JSON.stringify(built.table.lines.length ? itemsOf(built.table) : []), JSON.stringify(built.table.unmatched)]);
+	} else if (!built.table && !conv.price_items_edited && conv.price_items) await q('update conversations set price_items=null, price_unmatched=null where id=$1', [conversationId]);
 	await q(
 		`update conversations set primary_group=$2, sub_tags=$3, criticality=$4, completeness=$5, facts=$6, open_questions=$7, reply_status=$8,
 		   not_for_reply=$9, reader_language=$10, enriched_at=now(), needs_enrich=false where id=$1`,
@@ -480,14 +493,14 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 	if (built.bulk && c.group === 'bulk_order') {
 		await q(
 			`insert into bulk_requests (org_id, conversation_id, items, totals, value) values ($1,$2,$3,$4,$5)
-			 on conflict (conversation_id) do update set items = case when bulk_requests.quote_no is null then excluded.items else bulk_requests.items end,
-			   totals = case when bulk_requests.quote_no is null then excluded.totals else bulk_requests.totals end,
-			   value = case when bulk_requests.quote_no is null then excluded.value else bulk_requests.value end`,
+			 on conflict (conversation_id) do update set items = excluded.items, totals = excluded.totals, value = excluded.value`,
 			[conv.org_id, conversationId, JSON.stringify(built.bulk.items), JSON.stringify(built.bulk.totals || {}), built.bulk.totals?.total ?? null],
 		);
 	} else if (c.group === 'bulk_order') {
 		await q(`insert into bulk_requests (org_id, conversation_id) values ($1,$2) on conflict (conversation_id) do nothing`, [conv.org_id, conversationId]);
 	}
+	// no longer a bulk order (Claude read it again, or a person moved it): leave the Bulk orders tab unless work was done on it
+	if (c.group !== 'bulk_order') await q(`delete from bulk_requests where conversation_id=$1 and stage='received' and coalesce(notes,'')=''`, [conversationId]);
 }
 
 /** Background: enrich every email marked as needing it (new mail, new uploads, new answers). */
@@ -520,3 +533,10 @@ export async function snapshotCompleteness(orgId: number) {
 }
 
 export { nearestBranch };
+
+/** The items behind a table (set codes stay expanded book by book). */
+const itemsOf = (t: PriceTable): PriceItem[] => {
+	const out: PriceItem[] = [];
+	for (const l of t.lines) { const p = out.find((x) => x.code === l.code); if (p) p.qty += l.qty; else out.push({ code: l.code, qty: l.qty, qty_stated: l.qty_stated, ...(l.asked ? { asked: l.asked } : {}) }); }
+	return out;
+};

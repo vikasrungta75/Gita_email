@@ -1,3 +1,4 @@
+import { GITA_SCHEMA, type GitaAnalysis } from './gita';
 import { PURPOSES, activePurposeKeys } from './purposes';
 export const CATEGORIES = [
 	'service_failure',
@@ -120,6 +121,10 @@ export interface ThreadInput {
 	reference?: { kind: string; title: string; text: string }[];
 	/** live stock (Tally) for the books the reader mentions, and Gita Press addresses when relevant */
 	stockInfo?: string;
+	/** corrections staff made in Needs review, as examples */
+	examples?: string;
+	/** names of the standard documents that can be attached to a reply (Settings → Documents) */
+	documents?: string[];
 }
 
 export interface Analysis {
@@ -167,6 +172,8 @@ export interface Analysis {
 	rag_suggestion: 'red' | 'amber' | 'green';
 	rag_reason: string;
 	legal_or_churn_signal: boolean;
+	/** Gita Press category and extraction (Claude only; absent with the rules engine) */
+	gita?: GitaAnalysis;
 }
 
 /** JSON schema handed to the LLM as a tool so the output is always structured. */
@@ -265,5 +272,6 @@ export function analysisSchema() {
 	const keys = activePurposeKeys();
 	const props: any = { ...ANALYSIS_SCHEMA.properties };
 	props.purposes = { ...props.purposes, items: { type: 'string', enum: keys.length ? keys : [...PURPOSES] } };
-	return { ...ANALYSIS_SCHEMA, properties: props };
+	props.gita = GITA_SCHEMA;
+	return { ...ANALYSIS_SCHEMA, properties: props, required: [...ANALYSIS_SCHEMA.required, 'gita'] };
 }

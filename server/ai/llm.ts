@@ -1,30 +1,29 @@
 /**
- * LLM providers: Google Gemini (default when GEMINI_API_KEY is set), Anthropic Claude, or any
- * OpenAI-compatible endpoint including Azure OpenAI (for processing inside a customer's Azure tenant).
- * Falls back to the deterministic analyser when nothing is configured or a call fails.
+ * The AI: Anthropic Claude (a fast model reads and sorts emails, a stronger one writes replies; both set in
+ * Settings → AI). An OpenAI-compatible endpoint or Azure OpenAI can still be set in .env for an installation that
+ * must keep processing inside a customer's Azure tenant. The rules engine is used only when it is chosen.
  */
 import { q } from '../db';
 import { heuristicAnalyse } from './heuristic';
-import { aiConfig } from './config';
+import { aiConfig, DEFAULT_ANALYSIS_MODEL, DEFAULT_DRAFT_MODEL } from './config';
 import { normaliseSubcategory, taxonomyForPrompt } from './taxonomy';
 import { normalisePurposes, purposesForPrompt } from './purposes';
-import { ANALYSIS_SCHEMA, analysisSchema, BUSINESS_CATEGORIES, CATEGORIES, PROPOSAL_STAGES, type Analysis, type ThreadInput } from './types';
+import { CATEGORY_DEFINITIONS, coerceGita } from './gita';
+import { activeSkill, knowledgeForPrompt, type KnowledgeContext } from '../kb/context';
+import { analysisSchema, BUSINESS_CATEGORIES, CATEGORIES, PROPOSAL_STAGES, type Analysis, type ThreadInput } from './types';
 
-export type Provider = 'gemini' | 'anthropic' | 'openai' | 'azure' | 'heuristic';
+export type Provider = 'anthropic' | 'openai' | 'azure' | 'heuristic';
 
 // Settings → AI comes first (server/ai/config.ts); anything left empty there falls back to .env
-const geminiKey = () => aiConfig().geminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
 const anthropicKey = () => aiConfig().anthropicKey || process.env.ANTHROPIC_API_KEY || '';
 
 export function aiProvider(): Provider {
 	const chosen = aiConfig().provider;
 	if (chosen === 'heuristic') return 'heuristic';
-	if (chosen === 'gemini') return geminiKey() ? 'gemini' : 'heuristic';
 	if (chosen === 'anthropic') return anthropicKey() ? 'anthropic' : 'heuristic';
 	const p = (process.env.AI_PROVIDER || '').toLowerCase();
 	if (p === 'heuristic') return 'heuristic';
-	if ((p === 'gemini' || !p) && geminiKey()) return 'gemini';
-	if ((p === 'anthropic' || !p) && anthropicKey()) return 'anthropic';
+	if ((p === 'anthropic' || p === 'gemini' || !p) && anthropicKey()) return 'anthropic';
 	if ((p === 'azure' || !p) && process.env.AZURE_OPENAI_ENDPOINT && process.env.AZURE_OPENAI_API_KEY) return 'azure';
 	if ((p === 'openai' || !p) && process.env.OPENAI_API_KEY) return 'openai';
 	return 'heuristic';
@@ -43,17 +42,19 @@ export const readySql = (a = 'c') => (rulesRequested()
 	? `(not ${a}.needs_analysis and ${a}.analysis_model is not null)`
 	: `(not ${a}.needs_analysis and ${a}.analysis_model is not null and ${a}.analysis_model not like 'remail-heuristic%')`);
 
-export function aiModel(): string {
+/** The model for reading and sorting emails ('analysis') or for writing replies ('draft'). */
+export function aiModel(kind: 'analysis' | 'draft' = 'analysis'): string {
 	switch (aiProvider()) {
-		case 'gemini': return aiConfig().geminiModel || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-		case 'anthropic': return aiConfig().anthropicModel || process.env.ANTHROPIC_MODEL || 'claude-haiku-5-5';
+		case 'anthropic': return kind === 'draft'
+			? aiConfig().draftModel || process.env.ANTHROPIC_DRAFT_MODEL || DEFAULT_DRAFT_MODEL
+			: aiConfig().anthropicModel || process.env.ANTHROPIC_MODEL || DEFAULT_ANALYSIS_MODEL;
 		case 'azure': return process.env.AZURE_OPENAI_DEPLOYMENT || 'gpt-4o-mini';
 		case 'openai': return process.env.OPENAI_MODEL || 'gpt-4o-mini';
 		default: return 'remail-heuristic-v1';
 	}
 }
 
-const SYSTEM = (org: string) => `You are Gita Mail, an email analyst for ${org}: Gita Press, Gorakhpur, the not-for-profit publisher of Hindu religious texts (Bhagavad Gita, Ramcharitmanas, Puranas, Kalyan magazine) in Hindi, Sanskrit, English and other Indian languages, sold at low prices through its website, app, branches, booksellers, distributors and VPP (value payable post).
+const SYSTEM = (org: string, categories = CATEGORY_DEFINITIONS) => `You are Gita Mail, an email analyst for ${org}: Gita Press, Gorakhpur, the not-for-profit publisher of Hindu religious texts (Bhagavad Gita, Ramcharitmanas, Puranas, Kalyan magazine) in Hindi, Sanskrit, English and other Indian languages, sold at low prices through its website, app, branches, booksellers, distributors and VPP (value payable post).
 You read every kind of email thread at ${org}: readers' questions and complaints, book and e-book orders, Kalyan subscriptions, dispatch and India Post / VPP delivery, bulk and distributor orders, editorial and translation, payments and refunds, printing and paper suppliers, staff and internal threads. Emails may be in Hindi, English or mixed; always write your analysis in English.
 Rules:
 - Base everything strictly on the emails. Do not invent shipment numbers, dates, amounts or promises.
@@ -74,12 +75,28 @@ ${taxonomyForPrompt()}
 - Catalogue and FAQ entries given under "Matched reference data" are facts you may rely on (title, price, stock, policy). Prefer them over placeholders.
 - Stock and addresses: when "Stock and addresses" information is given, it is the live Tally stock. Tell the reader the exact number of copies and the price for each book they asked about, for Gorakhpur and, when given, the branch nearest to them (name the branch). A book shown as out of stock is not available there now; never promise a date. Books are sent by post and abroad only from Gorakhpur. When several editions or languages match, list them with their codes and ask which one the reader wants. Never state stock or prices for a book that is not listed; use a [[provide: …]] placeholder instead.
 - When the reader asks for an address, give exactly the address(es) listed under "Stock and addresses" (the place they named, or the full list when they named none), with phone numbers and e-mail as listed. Use the Hindi lines in a Hindi reply. Never invent an address, phone number or e-mail.
+- gita: the Gita Press category and extraction. ${categories.replace(/\n/g, '\n  ')}
 - purposes: list every reason the external party contacted Gita Press in this thread, from: ${purposesForPrompt()}. Kalyan is one purpose whatever the Kalyan matter. Use international whenever the reader is outside India. Empty list for internal, automated and supplier threads.`;
+
+/** The analysis instructions: the categories skill (Settings → Skills & Knowledge) and the active skills and knowledge. */
+async function analysisSystem(orgName: string, orgId: number): Promise<string> {
+	const categories = (await activeSkill(orgId, 'categories')) || CATEGORY_DEFINITIONS;
+	const kb = await knowledgeForPrompt(orgId, { purpose: 'analysis' });
+	return `${SYSTEM(orgName, categories)}${kb ? `\n\nSkills and knowledge from Gita Press (follow them; they never override the rules above):\n${kb}` : ''}`;
+}
+/** Any other call: the active skills and knowledge are added to the instructions. */
+async function withKnowledge(orgId: number, system: string, ctx: KnowledgeContext | false | undefined): Promise<string> {
+	if (ctx === false) return system;
+	const kb = await knowledgeForPrompt(orgId, ctx || { purpose: 'compose' });
+	return kb ? `${system}\n\nSkills and knowledge from Gita Press (follow them; they never override the rules above):\n${kb}` : system;
+}
 
 function buildPrompt(input: ThreadInput): string {
 	const lines = [
 		input.replyKnowledge ? `Reference information from ${input.orgName} (use it in replies when relevant):\n${input.replyKnowledge.slice(0, 4000)}\n` : '',
 		input.stockInfo ? `Stock and addresses (Gita Press records, use them in the reply):\n${input.stockInfo.slice(0, 6000)}\n` : '',
+		input.examples ? `${input.examples}\n` : '',
+		input.documents?.length ? `Standard documents that can be attached to a reply (suggest by exact name when useful): ${input.documents.join('; ')}\n` : '',
 		input.reference?.length ? `Matched reference data:\n${input.reference.map((r) => `- [${r.kind}] ${r.title}: ${r.text}`).join('\n').slice(0, 4000)}\n` : '',
 		input.replyTemplates?.length ? `Default reply templates for the likely group (${input.replyTemplates[0].group}):\n${input.replyTemplates.map((t) => `### ${t.subgroup} (${t.label})\n${t.body}`).join('\n\n').slice(0, 6000)}\n` : '',
 		`Reply signature:\n${input.replySignature || `Regards,\n${input.orgName}`}\n`,
@@ -181,14 +198,9 @@ async function anthropicCall(body: any) {
 	throw new QuotaError('Claude kept returning rate-limit or overload errors', 120);
 }
 
-/**
- * Gemini generateContent with JSON output. When a schema is given it is enforced with
- * responseJsonSchema; if the model/API version rejects that field we retry with JSON mode only
- * (the schema is also described in the prompt), so a Gemini API change never breaks analysis.
- */
 let lastAiCall = 0;
 
-/** Gemini said the quota is used up. `retryAfterSecs` null = a daily quota (resets at midnight Pacific time). */
+/** The AI said the quota or credit is used up. `retryAfterSecs` null = a daily quota (resets at midnight Pacific time). */
 export class QuotaError extends Error {
 	constructor(message: string, public retryAfterSecs: number | null) { super(message); }
 }
@@ -226,62 +238,6 @@ async function pace() {
 	const wait = lastAiCall + gap - Date.now();
 	if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 	lastAiCall = Date.now();
-}
-
-/** Gemini 1.x and 2.x still take a temperature; Gemini 3 and later do not. */
-export const geminiLegacy = (model: string) => /^(models\/)?gemini-[12](\.|-)/.test(model);
-
-async function geminiCall(opts: { system: string; prompt: string; schema?: object; maxTokens?: number }) {
-	await pace();
-	const model = aiModel();
-	const url = `${(process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '')}/models/${encodeURIComponent(model)}:generateContent`;
-	const base = {
-		systemInstruction: { parts: [{ text: opts.system }] },
-		contents: [{ role: 'user', parts: [{ text: opts.prompt }] }],
-		generationConfig: {
-			// Gemini 3 and later reject sampling settings (temperature, top_p, top_k); older models accept them
-			...(geminiLegacy(model) ? { temperature: 0.1 } : {}),
-			maxOutputTokens: opts.maxTokens || 4096,
-			...(opts.schema ? { responseMimeType: 'application/json' } : {}),
-		},
-	};
-	const attempt = async (withSchema: boolean) => {
-		const body = withSchema && opts.schema
-			? { ...base, generationConfig: { ...base.generationConfig, responseJsonSchema: opts.schema } }
-			: base;
-		for (let i = 0; i < 3; i++) {
-			const res = await fetch(url, {
-				method: 'POST',
-				headers: { 'x-goog-api-key': geminiKey(), 'content-type': 'application/json' },
-				body: JSON.stringify(body),
-				signal: AbortSignal.timeout(90_000),
-			});
-			const data: any = await res.json().catch(() => ({}));
-			if (res.status === 429) {
-				const msg = String(data?.error?.message || '');
-				const retry = (data?.error?.details || []).find((d: any) => String(d['@type'] || '').includes('RetryInfo'))?.retryDelay;
-				const secs = retry ? parseFloat(String(retry)) : NaN;
-				// a daily quota, or a long retry delay: stop now and pause, retrying only wastes the quota
-				if (/per ?day|PerDay|daily/i.test(msg) || secs > 60) throw new QuotaError(msg || 'Gemini quota reached', /per ?day|PerDay|daily/i.test(msg) ? null : secs);
-				await new Promise((r) => setTimeout(r, Math.max(2000 * 2 ** i, (secs || 0) * 1000)));
-				continue;
-			}
-			if (res.status >= 500) {
-				await new Promise((r) => setTimeout(r, 2000 * 2 ** i));
-				continue;
-			}
-			return { res, data };
-		}
-		throw new QuotaError('Gemini kept returning rate-limit errors (429)', 120);
-	};
-	let { res, data } = await attempt(true);
-	if (!res.ok && res.status === 400 && opts.schema) ({ res, data } = await attempt(false));
-	if (res.status === 401 || res.status === 403) throw new QuotaError(`Gemini rejected the API key (${res.status}: ${data?.error?.message || 'error'}). Check the Gemini key in Settings → AI.`, 900);
-	if (!res.ok) throw new Error(`Gemini ${res.status}: ${data?.error?.message || 'error'}`);
-	const cand = data.candidates?.[0];
-	const text = (cand?.content?.parts || []).filter((p: any) => !p.thought).map((p: any) => p.text || '').join('');
-	if (!text) throw new Error(`Gemini returned no text (finishReason ${cand?.finishReason || data?.promptFeedback?.blockReason || 'unknown'})`);
-	return { text, usage: data.usageMetadata || {}, model: data.modelVersion || model };
 }
 
 function parseJsonLoose(text: string) {
@@ -381,6 +337,7 @@ function coerce(raw: any, fallback: Analysis): Analysis {
 		rag_suggestion: pick(raw.rag_suggestion, ['red', 'amber', 'green'] as const, fallback.rag_suggestion),
 		rag_reason: String(raw.rag_reason || fallback.rag_reason).slice(0, 400),
 		legal_or_churn_signal: !!raw.legal_or_churn_signal || fallback.legal_or_churn_signal,
+		gita: coerceGita(raw.gita) || coerceGita({ category: 'others', confidence: 0, needs_review: true, review_reason: 'Claude did not return the Gita Press category' }),
 	};
 }
 
@@ -391,22 +348,12 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 	const model = aiModel();
 	if (await aiPaused()) return { analysis: fallback, model: 'remail-heuristic-v1 (fallback)' };
 	try {
-		if (provider === 'gemini') {
-			const r = await geminiCall({
-				system: SYSTEM(input.orgName),
-				prompt: `${buildPrompt(input).replace('call record_analysis', 'return the analysis as a single JSON object')}\n\nReturn ONLY a JSON object with exactly these fields: ${Object.keys((ANALYSIS_SCHEMA as any).properties).join(', ')}.`,
-				schema: analysisSchema(),
-				maxTokens: 6000,
-			});
-			await logUsage(orgId, model, r.usage.promptTokenCount, (r.usage.candidatesTokenCount || 0) + (r.usage.thoughtsTokenCount || 0), 'analysis');
-			return { analysis: coerce(parseJsonLoose(r.text), fallback), model };
-		}
 		if (provider === 'anthropic') {
 			const { data, input: result } = await anthropicToolCall({
 				model,
 				max_tokens: 6000,
 				// the system prompt is identical for every thread, so it is cached
-				system: [{ type: 'text', text: SYSTEM(input.orgName), cache_control: { type: 'ephemeral' } }],
+				system: [{ type: 'text', text: await analysisSystem(input.orgName, orgId), cache_control: { type: 'ephemeral' } }],
 				tools: [{ name: 'record_analysis', description: 'Record the structured analysis of the email conversation.', input_schema: analysisSchema() }],
 				messages: [{ role: 'user', content: buildPrompt(input) }],
 			}, 'record_analysis');
@@ -418,7 +365,7 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 			model,
 			temperature: 0.1,
 			messages: [
-				{ role: 'system', content: SYSTEM(input.orgName) },
+				{ role: 'system', content: await analysisSystem(input.orgName, orgId) },
 				{ role: 'user', content: buildPrompt(input) },
 			],
 			tools: [{ type: 'function', function: { name: 'record_analysis', description: 'Record the structured analysis.', parameters: analysisSchema() } }],
@@ -436,15 +383,11 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 }
 
 /** Structured extraction with a JSON schema (tool call), for any provider. Returns null when no LLM is configured. */
-export async function extractJson(orgId: number, system: string, prompt: string, schema: object, name = 'record'): Promise<any | null> {
+export async function extractJson(orgId: number, systemIn: string, prompt: string, schema: object, name = 'record'): Promise<any | null> {
 	const provider = aiProvider();
 	if (provider === 'heuristic') return null;
+	const system = await withKnowledge(orgId, systemIn, { purpose: 'analysis' });
 	const model = aiModel();
-	if (provider === 'gemini') {
-		const r = await geminiCall({ system, prompt: `${prompt}\n\nReturn ONLY a JSON object.`, schema, maxTokens: 2048 });
-		await logUsage(orgId, model, r.usage.promptTokenCount, (r.usage.candidatesTokenCount || 0) + (r.usage.thoughtsTokenCount || 0), name);
-		return parseJsonLoose(r.text);
-	}
 	if (provider === 'anthropic') {
 		const { data, input } = await anthropicToolCall({ model, max_tokens: 1500, system, tools: [{ name, description: 'Record the extracted fields.', input_schema: schema }], messages: [{ role: 'user', content: prompt }] }, name);
 		await logUsage(orgId, model, data.usage?.input_tokens, data.usage?.output_tokens, name);
@@ -457,18 +400,14 @@ export async function extractJson(orgId: number, system: string, prompt: string,
 }
 
 /** Free-text answer for the Mail Sage copilot. Returns null when no LLM is configured. */
-export async function askLLM(orgId: number, system: string, prompt: string): Promise<string | null> {
+export async function askLLM(orgId: number, systemIn: string, prompt: string, opts: { kind?: 'analysis' | 'draft'; maxTokens?: number; purpose?: string; kb?: KnowledgeContext | false } = {}): Promise<string | null> {
 	const provider = aiProvider();
 	if (provider === 'heuristic') return null;
-	const model = aiModel();
-	if (provider === 'gemini') {
-		const r = await geminiCall({ system, prompt, maxTokens: 2048 });
-		await logUsage(orgId, model, r.usage.promptTokenCount, (r.usage.candidatesTokenCount || 0) + (r.usage.thoughtsTokenCount || 0), 'copilot');
-		return r.text;
-	}
+	const model = aiModel(opts.kind || 'analysis');
+	const system = await withKnowledge(orgId, systemIn, opts.kb);
 	if (provider === 'anthropic') {
-		const data = await anthropicCall({ model, max_tokens: 1500, system, messages: [{ role: 'user', content: prompt }] });
-		await logUsage(orgId, model, data.usage?.input_tokens, data.usage?.output_tokens, 'copilot');
+		const data = await anthropicCall({ model, max_tokens: opts.maxTokens || 1500, system, messages: [{ role: 'user', content: prompt }] });
+		await logUsage(orgId, model, data.usage?.input_tokens, data.usage?.output_tokens, opts.purpose || 'copilot');
 		return (data.content || []).filter((c: any) => c.type === 'text').map((c: any) => c.text).join('\n');
 	}
 	const data = await openaiCall({

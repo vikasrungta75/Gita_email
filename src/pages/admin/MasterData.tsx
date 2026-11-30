@@ -67,7 +67,7 @@ export function Books() {
 	return (
 		<>
 			<Card className="mb-16" title="Books (combined)" accent={COLORS.teal}
-				sub={<>One row per book code, joining the book list (Suchi: size, pages, books per carton, price, editions, sets) and the book links file (English name, Hindi title, gitapress.org and Amazon links). Every reply and quote uses this record. Edit any row; a price, size, pages or carton edited here is kept when the next Suchi is uploaded. A code that first appears in a stock file is added automatically and marked "Needs details".</>}
+				sub={<>One row per book code, joining the book list (Suchi: size, pages, books per carton, price, editions, sets) and the book links file (English name, Hindi title, gitapress.org and Amazon links). Every reply and price table uses this record. Edit any row; a price, size, pages or carton edited here is kept when the next Suchi is uploaded. A code that first appears in a stock file is added automatically and marked "Needs details".</>}
 				actions={<div className="row gap-8">
 					{manager && <button className="btn sm primary" onClick={() => setEdit({ code: '', name: '', language: 'Hindi', _new: true })}><MdAdd /> Add a book</button>}
 					<button className="btn sm" onClick={async () => save(await (await get(`/master/books${qs({ ...f, format: 'xlsx' })}`)).blob(), 'gitamail-book-list.xlsx')}><MdDownload /> Excel</button>

@@ -11,6 +11,9 @@ import { merged as mergedProfile, profileForPrompt } from './profiles';
 import { draftAddition, recordRequests, stockContext } from './stock/stock';
 import { NO_PURPOSE_GROUPS, guessPurposes, normalisePurposes, purposesFromSubgroup } from './ai/purposes';
 import type { ThreadInput } from './ai/types';
+import { ANALYSIS_VERSION, correctionExamples } from './ai/gita';
+import { attachableNames } from './email/documents';
+import { liveOn } from './kb/context';
 import { getOrg } from './settings';
 import { score, healthScore, healthStatus } from './scoring';
 import { redactPII, snippet } from './text';
@@ -33,7 +36,9 @@ export async function analysePending(orgId: number, limit = 25, deadline = Date.
 	// tried again after 10 minutes (never in a loop), and any thread the rules engine analysed earlier is redone
 	const rows = await q<{ id: number }>(
 		`select id from conversations where org_id=$1 and message_count > 0 and ($3 or $4 or not is_automated)
-		   and (needs_analysis or (not $3 and analysis_model like 'remail-heuristic%'))
+		   and (needs_analysis or (not $3 and analysis_model like 'remail-heuristic%')
+		        -- read again by the current version of the analysis: unanswered emails only; they stay visible meanwhile
+		        or (not $3 and analysis_version < ${ANALYSIS_VERSION} and awaiting_reply and coalesce(reply_status,'pending') in ('pending','ready') and not group_locked))
 		   and ($3 or ai_retry_at is null or ai_retry_at < now() - interval '10 minutes')
 		 order by needs_analysis desc, awaiting_reply desc, last_message_at desc limit $2`,
 		[orgId, limit, rules, all],
@@ -64,7 +69,7 @@ async function markWaiting(orgId: number) {
 }
 
 async function waitingReason(): Promise<string> {
-	if (aiProvider() === 'heuristic') return 'No AI is set up: choose Gemini or Claude in Settings → AI';
+	if (aiProvider() === 'heuristic') return 'No AI is set up: add the Claude key in Settings → AI';
 	const st = await one<any>('select paused_until, last_error from ai_state where id=1').catch(() => null);
 	if (st?.paused_until && new Date(st.paused_until).getTime() > Date.now()) return `The AI is paused until ${new Date(st.paused_until).toISOString().slice(0, 16).replace('T', ' ')} UTC${st.last_error ? `: ${String(st.last_error).slice(0, 160)}` : ''}`;
 	return st?.last_error ? `The AI could not analyse it: ${String(st.last_error).slice(0, 200)}` : 'Waiting for the AI';
@@ -118,6 +123,8 @@ export async function analyseConversation(conversationId: number): Promise<numbe
 		replyKnowledge: org.settings.replyKnowledge || '',
 		replySignature: org.settings.replySignature || '',
 		customerProfile: customerRow ? profileForPrompt(customerRow) : '',
+		examples: (await liveOn(conv.org_id, 'corrections')) ? await correctionExamples(conv.org_id) : '',
+		documents: await attachableNames(conv.org_id),
 		messages: emails.map((e, idx) => {
 			const body = (e.body_clean || e.body_text || '').slice(0, 3000);
 			return {
@@ -242,6 +249,13 @@ export async function analyseConversation(conversationId: number): Promise<numbe
 		],
 	);
 
+	// Claude's category and extraction: the tab comes from it (unless a person set it), uncertain ones go to Needs review
+	if (analysis.gita) {
+		const g = analysis.gita;
+		await q(`update conversations set ai_extract=$2, analysis_version=$3,
+		           needs_review = case when group_locked then false else $4 end, review_reason = case when group_locked then null else $5 end where id=$1`,
+			[conversationId, JSON.stringify(g), ANALYSIS_VERSION, g.needs_review && external, g.needs_review ? g.review_reason : null]);
+	}
 	await q(`update conversations set purposes = case when purposes_locked then purposes else $2 end, purposes_at=now(), needs_enrich=true where id=$1`, [conversationId, purposes]);
 	if (conv.customer_id) await refreshCustomerPurposes(conv.customer_id);
 	if (stock && external) await recordRequests(conv.org_id, conversationId, conv.customer_id, stock);

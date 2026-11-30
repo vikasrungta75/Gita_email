@@ -58,7 +58,7 @@ async function checkDb() {
 		// the AI chosen in Settings → AI takes priority over .env
 		const ai = await c.query("select value from app_settings where key='ai'").catch(() => null);
 		const chosen = ai?.rows[0]?.value;
-		if (chosen?.provider && chosen.provider !== 'env') aiFromSettings = { provider: chosen.provider, model: chosen.provider === 'gemini' ? chosen.geminiModel : chosen.anthropicModel, key: !!(chosen.provider === 'gemini' ? chosen.geminiKey : chosen.anthropicKey) };
+		if (chosen?.provider && ['anthropic', 'heuristic'].includes(chosen.provider)) aiFromSettings = { provider: chosen.provider, model: [chosen.anthropicModel, chosen.draftModel].filter(Boolean).join(' / '), key: !!chosen.anthropicKey };
 		await c.end();
 		ok('PostgreSQL', `connected to "${dbName}" (PostgreSQL ${ver}); ${tables ? tables + ' tables already there' : 'empty, tables are created on first start'}`);
 	} catch (e: any) {
@@ -80,37 +80,27 @@ async function checkDb() {
 
 let aiFromSettings: { provider: string; model?: string; key: boolean } | null = null;
 
-// Claude or Gemini
+// Claude
 async function checkAi() {
 	if (aiFromSettings) {
 		const a = aiFromSettings;
-		const name = a.provider === 'gemini' ? 'Gemini' : a.provider === 'anthropic' ? 'Claude' : 'rules only';
+		const name = a.provider === 'anthropic' ? 'Claude' : 'rules only';
 		if (a.provider === 'heuristic') return ok('AI', 'Settings → AI: rules only (no AI); .env is not used for AI');
 		if (a.key) return ok('AI', `Settings → AI: ${name}${a.model ? ` · ${a.model}` : ''}, key saved there (use "Test the key and model" on that page). .env is not used for AI`);
-		const envKey = a.provider === 'gemini' ? v('GEMINI_API_KEY') || v('GOOGLE_API_KEY') : v('ANTHROPIC_API_KEY');
+		const envKey = v('ANTHROPIC_API_KEY');
 		if (!envKey) return fail('AI', `Settings → AI chooses ${name} but there is no key, in Settings or in .env: add it in Settings → AI`);
 	}
-	const provider = v('AI_PROVIDER') || (v('ANTHROPIC_API_KEY') ? 'anthropic' : v('GEMINI_API_KEY') ? 'gemini' : 'heuristic');
-	if (provider === 'heuristic') return warn('AI', 'no AI key: the basic rules engine is used. Choose Claude or Gemini and add its key in Settings → AI (or in .env)');
+	let provider = v('AI_PROVIDER') || (v('ANTHROPIC_API_KEY') ? 'anthropic' : 'heuristic');
+	if (provider === 'gemini') { warn('AI_PROVIDER', 'Gemini is no longer used: set AI_PROVIDER=anthropic and ANTHROPIC_API_KEY (or choose Claude in Settings → AI)'); provider = v('ANTHROPIC_API_KEY') ? 'anthropic' : 'heuristic'; }
+	if (provider === 'heuristic') return warn('AI', 'no Claude key: emails wait for the AI. Add the Claude key in Settings → AI (or ANTHROPIC_API_KEY in .env)');
 	if (provider === 'anthropic') {
 		if (!v('ANTHROPIC_API_KEY')) return fail('ANTHROPIC_API_KEY', 'AI_PROVIDER is anthropic but the key is missing');
 		try {
 			const res = await fetch(`${(v('ANTHROPIC_BASE_URL') || 'https://api.anthropic.com').replace(/\/$/, '')}/v1/models`, { headers: { 'x-api-key': v('ANTHROPIC_API_KEY'), 'anthropic-version': '2023-06-01', ...(v('ANTHROPIC_WORKSPACE_ID') ? { 'anthropic-workspace-id': v('ANTHROPIC_WORKSPACE_ID') } : {}) }, signal: AbortSignal.timeout(10000) });
-			if (res.ok) ok('Claude', `key accepted; model ${v('ANTHROPIC_MODEL') || 'default'}`);
+			if (res.ok) ok('Claude', `key accepted; reading ${v('ANTHROPIC_MODEL') || 'claude-haiku-5-5'}, replies ${v('ANTHROPIC_DRAFT_MODEL') || 'claude-sonnet-5-5'}`);
 			else if (res.status === 401 || res.status === 403) fail('Claude', 'key rejected (401/403). Create a new key at console.anthropic.com and paste it with no spaces or quotes');
 			else warn('Claude', `could not confirm the key (HTTP ${res.status}); check your internet connection`);
 		} catch (e: any) { warn('Claude', `could not reach Anthropic: ${e.message}`); }
-	} else if (provider === 'gemini') {
-		const key = v('GEMINI_API_KEY') || v('GOOGLE_API_KEY');
-		const model = v('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
-		if (!key) return fail('GEMINI_API_KEY', 'AI_PROVIDER is gemini but the key is missing. Create one at aistudio.google.com → Get API key');
-		try {
-			const res = await fetch(`${(v('GEMINI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '')}/models/${encodeURIComponent(model)}`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(10000) });
-			if (res.ok) ok('Gemini', `key accepted; model ${model}`);
-			else if (res.status === 404) fail('Gemini', `model "${model}" not found. Check GEMINI_MODEL (e.g. gemini-3.5-flash-lite)`);
-			else if (res.status === 400 || res.status === 401 || res.status === 403) fail('Gemini', `key rejected (${res.status}). Create a new key at aistudio.google.com and paste it with no spaces or quotes`);
-			else warn('Gemini', `could not confirm the key (HTTP ${res.status}); check your internet connection`);
-		} catch (e: any) { warn('Gemini', `could not reach Google: ${e.message}`); }
 	} else ok('AI', `provider ${provider}`);
 }
 

@@ -1,7 +1,8 @@
 /**
- * The AI provider chosen in Settings → AI: Claude (Anthropic), Gemini (Google) or the rules engine only, the model
- * for each, and API keys entered there (encrypted with ENCRYPTION_KEY; never sent back to the browser). What is set
- * here takes priority over .env; anything left empty falls back to .env, so an existing installation keeps working.
+ * The AI chosen in Settings → AI: Claude (Anthropic) or the rules engine only, the Claude model for analysis
+ * (reading and sorting emails) and the model for writing replies, and the API key entered there (encrypted with
+ * ENCRYPTION_KEY; never sent back to the browser). What is set here takes priority over .env; anything left
+ * empty falls back to .env (ANTHROPIC_API_KEY, ANTHROPIC_MODEL, ANTHROPIC_DRAFT_MODEL).
  *
  * The choice is held in memory (llm.ts reads it on every call) and reloaded every minute, so a change made in
  * Settings applies at once without a restart.
@@ -9,23 +10,20 @@
 import { one, q } from '../db';
 import { encrypt, decrypt } from '../crypto';
 
-export type ChosenProvider = 'env' | 'anthropic' | 'gemini' | 'heuristic';
-export interface AiConfig { provider: ChosenProvider; anthropicModel: string; geminiModel: string; anthropicKey: string; geminiKey: string; analyseAll: boolean; updatedAt?: string; updatedBy?: string }
+export type ChosenProvider = 'env' | 'anthropic' | 'heuristic';
+export interface AiConfig { provider: ChosenProvider; anthropicModel: string; draftModel: string; anthropicKey: string; analyseAll: boolean; updatedAt?: string; updatedBy?: string }
+export const DEFAULT_ANALYSIS_MODEL = 'claude-haiku-5-5';
+export const DEFAULT_DRAFT_MODEL = 'claude-sonnet-5-5';
 
 export const MODELS = {
 	anthropic: [
-		{ id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'basic: fastest, lowest cost' },
-		{ id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'better drafts and analysis' },
+		{ id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'fastest, lowest cost: recommended for reading and sorting emails' },
+		{ id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'better writing: recommended for replies' },
 		{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'most capable, highest cost' },
-	],
-	gemini: [
-		{ id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', note: 'basic: fastest, lowest cost' },
-		{ id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', note: 'better drafts and analysis' },
-		{ id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', note: 'most capable Flash model' },
 	],
 };
 
-const EMPTY: AiConfig = { provider: 'env', anthropicModel: '', geminiModel: '', anthropicKey: '', geminiKey: '', analyseAll: true };
+const EMPTY: AiConfig = { provider: 'env', anthropicModel: '', draftModel: '', anthropicKey: '', analyseAll: true };
 let current: AiConfig = { ...EMPTY };
 let loadedAt = 0;
 
@@ -42,11 +40,11 @@ export async function loadAiConfig(force = false): Promise<AiConfig> {
 	const v = await row();
 	const dec = (s?: string) => { if (!s) return ''; try { return decrypt(s); } catch { return ''; } };
 	current = {
-		provider: (['env', 'anthropic', 'gemini', 'heuristic'] as const).includes(v.provider) ? v.provider : 'env',
+		// Gemini is no longer offered: an installation that chose it falls back to .env (Claude when ANTHROPIC_API_KEY is set)
+		provider: (['env', 'anthropic', 'heuristic'] as const).includes(v.provider) ? v.provider : 'env',
 		anthropicModel: String(v.anthropicModel || ''),
-		geminiModel: String(v.geminiModel || ''),
+		draftModel: String(v.draftModel || ''),
 		anthropicKey: dec(v.anthropicKey),
-		geminiKey: dec(v.geminiKey),
 		// every email goes to the AI, automated notifications too, unless switched off
 		analyseAll: v.analyseAll !== false,
 		updatedAt: v.updatedAt,
@@ -57,18 +55,19 @@ export async function loadAiConfig(force = false): Promise<AiConfig> {
 }
 
 /** Keys: a new value replaces the saved one, '' keeps it, null removes it. */
-export async function saveAiConfig(input: { provider?: string; anthropicModel?: string; geminiModel?: string; anthropicKey?: string | null; geminiKey?: string | null; analyseAll?: boolean }, by: string): Promise<AiConfig> {
+export async function saveAiConfig(input: { provider?: string; anthropicModel?: string; draftModel?: string; anthropicKey?: string | null; analyseAll?: boolean }, by: string): Promise<AiConfig> {
 	const v = await row();
 	const next: any = { ...v };
 	if (input.provider !== undefined) {
-		if (!['env', 'anthropic', 'gemini', 'heuristic'].includes(input.provider)) throw new Error('Unknown AI provider');
+		if (!['env', 'anthropic', 'heuristic'].includes(input.provider)) throw new Error('Unknown AI provider');
 		next.provider = input.provider;
 	}
 	const model = (m: unknown) => { const s = String(m ?? '').trim(); if (s && !/^[a-z0-9][a-z0-9._:/-]{1,80}$/i.test(s)) throw new Error(`"${s}" is not a model name`); return s; };
 	if (input.analyseAll !== undefined) next.analyseAll = !!input.analyseAll;
 	if (input.anthropicModel !== undefined) next.anthropicModel = model(input.anthropicModel);
-	if (input.geminiModel !== undefined) next.geminiModel = model(input.geminiModel);
-	for (const k of ['anthropicKey', 'geminiKey'] as const) {
+	if (input.draftModel !== undefined) next.draftModel = model(input.draftModel);
+	delete next.geminiModel; delete next.geminiKey;
+	for (const k of ['anthropicKey'] as const) {
 		const val = input[k];
 		if (val === null) delete next[k];
 		else if (typeof val === 'string' && val.trim()) {
@@ -89,38 +88,30 @@ export function describeAiConfig(c: AiConfig) {
 	return {
 		provider: c.provider,
 		anthropicModel: c.anthropicModel,
-		geminiModel: c.geminiModel,
+		draftModel: c.draftModel,
 		analyseAll: c.analyseAll,
-		keys: { anthropic: key(c.anthropicKey, process.env.ANTHROPIC_API_KEY), gemini: key(c.geminiKey, process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) },
-		env: { provider: process.env.AI_PROVIDER || '', anthropicModel: process.env.ANTHROPIC_MODEL || '', geminiModel: process.env.GEMINI_MODEL || '' },
+		keys: { anthropic: key(c.anthropicKey, process.env.ANTHROPIC_API_KEY) },
+		env: { provider: process.env.AI_PROVIDER || '', anthropicModel: process.env.ANTHROPIC_MODEL || '', draftModel: process.env.ANTHROPIC_DRAFT_MODEL || '' },
+		defaults: { analysis: DEFAULT_ANALYSIS_MODEL, draft: DEFAULT_DRAFT_MODEL },
 		updatedAt: c.updatedAt || null,
 		updatedBy: c.updatedBy || null,
 		models: MODELS,
 	};
 }
 
-/** Checks a key and model with the provider (no email content is sent). */
-export async function testAi(provider: 'anthropic' | 'gemini', model: string, key: string): Promise<{ ok: boolean; message: string }> {
-	if (!key) return { ok: false, message: 'No API key: enter one, or set it in .env' };
+/** Checks a key and model with Claude (no email content is sent). */
+export async function testAi(model: string, key: string): Promise<{ ok: boolean; message: string }> {
+	if (!key) return { ok: false, message: 'No API key: enter one, or set ANTHROPIC_API_KEY in .env' };
 	try {
-		if (provider === 'anthropic') {
-			const res = await fetch(`${(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '')}/v1/models/${encodeURIComponent(model)}`, {
-				headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(process.env.ANTHROPIC_WORKSPACE_ID ? { 'anthropic-workspace-id': process.env.ANTHROPIC_WORKSPACE_ID } : {}) },
-				signal: AbortSignal.timeout(15000),
-			});
-			if (res.ok) return { ok: true, message: `Claude accepted the key; ${model} is available` };
-			if (res.status === 401 || res.status === 403) return { ok: false, message: 'Claude rejected the key (401/403). Create a new key at console.anthropic.com' };
-			if (res.status === 404) return { ok: false, message: `Claude has no model "${model}". Choose one from the list` };
-			return { ok: false, message: `Claude answered ${res.status}` };
-		}
-		const res = await fetch(`${(process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '')}/models/${encodeURIComponent(model)}`, {
-			headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(15000),
+		const res = await fetch(`${(process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '')}/v1/models/${encodeURIComponent(model)}`, {
+			headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', ...(process.env.ANTHROPIC_WORKSPACE_ID ? { 'anthropic-workspace-id': process.env.ANTHROPIC_WORKSPACE_ID } : {}) },
+			signal: AbortSignal.timeout(15000),
 		});
-		if (res.ok) return { ok: true, message: `Gemini accepted the key; ${model} is available` };
-		if (res.status === 404) return { ok: false, message: `Gemini has no model "${model}". Choose one from the list` };
-		if (res.status === 400 || res.status === 401 || res.status === 403) return { ok: false, message: `Gemini rejected the key (${res.status}). Create a new key at aistudio.google.com` };
-		return { ok: false, message: `Gemini answered ${res.status}` };
+		if (res.ok) return { ok: true, message: `Claude accepted the key; ${model} is available` };
+		if (res.status === 401 || res.status === 403) return { ok: false, message: 'Claude rejected the key (401/403). Create a new key at console.anthropic.com' };
+		if (res.status === 404) return { ok: false, message: `Claude has no model "${model}". Choose one from the list` };
+		return { ok: false, message: `Claude answered ${res.status}` };
 	} catch (e: any) {
-		return { ok: false, message: `Could not reach ${provider === 'anthropic' ? 'Anthropic' : 'Google'}: ${e.message}` };
+		return { ok: false, message: `Could not reach Anthropic: ${e.message}` };
 	}
 }

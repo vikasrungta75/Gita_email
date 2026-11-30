@@ -14,6 +14,8 @@ export interface NormalizedMessage {
 	cc: Address[];
 	subject: string;
 	bodyText: string;
+	/** the HTML part as sent, kept so tables and formatting can be shown faithfully (sanitised when shown) */
+	bodyHtml?: string;
 	sentAt: Date;
 	hasAttachments: boolean;
 	/** files attached to the message (name, type, size, the provider's id to fetch it later) */

@@ -1147,4 +1147,85 @@ update conversations set needs_analysis = true, analysis_model = null, ai_retry_
        analysis_pending_reason = 'Analysed by the rules engine before, now waiting for the AI'
  where analysis_model like 'remail-heuristic%';
 ` },
+{ id: '019_email_html', sql: String.raw`
+-- the HTML of each email as sent (sanitised when shown); emails read earlier are fetched from Gmail when opened
+alter table emails add column if not exists body_html text;
+alter table emails add column if not exists html_checked boolean not null default false;
+` },
+{ id: '020_claude_categories', sql: String.raw`
+-- what Claude read out of each email (category, language, confidence, books with quantities, numbers, reasoning)
+alter table conversations add column if not exists ai_extract jsonb;
+alter table conversations add column if not exists needs_review boolean not null default false;
+alter table conversations add column if not exists review_reason text;
+alter table conversations add column if not exists analysis_version int not null default 0;
+create index if not exists conversations_needs_review on conversations (org_id) where needs_review;
+-- corrections made in Needs review, used as examples in every analysis
+create table if not exists classification_corrections (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  conversation_id bigint references conversations(id) on delete set null,
+  subject text, snippet text,
+  from_category text, to_category text not null, to_sub_tag text, note text,
+  active boolean not null default true,
+  created_by text, created_at timestamptz not null default now()
+);
+create index if not exists classification_corrections_org on classification_corrections (org_id, created_at desc);
+-- tracking requests now have their own tab
+update conversations set primary_group='order_status', sub_tags='{}' where primary_group='order_issues' and 'tracking' = any(sub_tags);
+` },
+{ id: '021_price_table_compose', sql: String.raw`
+-- the price table in a reply (books and quantities; prices are looked up when shown), editable by staff
+alter table conversations add column if not exists price_items jsonb;
+alter table conversations add column if not exists price_unmatched jsonb;
+alter table conversations add column if not exists price_items_edited boolean not null default false;
+-- the reply built from the facts in code, and Claude's composition of it
+alter table reply_drafts add column if not exists facts_body text;
+alter table reply_drafts add column if not exists needs_compose boolean not null default false;
+alter table reply_drafts add column if not exists compose_error text;
+alter table reply_drafts add column if not exists composed_at timestamptz;
+alter table reply_drafts add column if not exists instructions text;
+create index if not exists reply_drafts_needs_compose on reply_drafts (org_id) where needs_compose;
+` },
+{ id: '022_documents', sql: String.raw`
+-- standard documents staff can attach to a reply (Settings → Documents): payment information, branch details …
+create table if not exists documents (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  key text,
+  name text not null,
+  description text,
+  filename text, mime text, size int, data bytea,
+  active boolean not null default true,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(), updated_by text
+);
+create unique index if not exists documents_org_key on documents (org_id, key) where key is not null;
+` },
+{ id: '023_skills_knowledge', sql: String.raw`
+-- Settings → Skills & Knowledge: instruction sets and facts given to Claude, with versions
+create table if not exists kb_entries (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  key text,
+  kind text not null check (kind in ('skill','knowledge')),
+  category text,
+  name text not null,
+  applies_when text,
+  groups text[] not null default '{}',
+  purposes text[] not null default '{compose}',
+  body text,
+  live text,
+  active boolean not null default true,
+  source text not null default 'user',
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(), updated_by text
+);
+create unique index if not exists kb_entries_org_key on kb_entries (org_id, key) where key is not null;
+create table if not exists kb_versions (
+  id bigserial primary key,
+  entry_id bigint not null references kb_entries(id) on delete cascade,
+  version int not null,
+  name text, applies_when text, groups text[], purposes text[], body text, active boolean,
+  changed_by text, changed_at timestamptz not null default now(), note text,
+  unique (entry_id, version)
+);
+` },
 ];

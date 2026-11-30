@@ -11,6 +11,7 @@ import path from 'node:path';
 import { one, q, tx, databaseUrl } from '../db';
 import { HttpError, type Router } from '../http';
 import { audit } from '../audit';
+import { frameDocument, plainToHtml, sanitizeEmailHtml } from '../email/html';
 import { aiConfig } from '../ai/config';
 import { aiPaused, aiProvider, readySql } from '../ai/llm';
 import { requireRole } from '../auth';
@@ -20,14 +21,18 @@ import { getDraftForConversation, placeholders, stripOk, saveDraft } from '../dr
 import { enrichConversation, markAllForEnrich, booksWithQty, isHindi } from '../email/enrich';
 import { emailConfig, saveEmailConfig, GROUPS, SUBTAG_LABEL, FACTS, LEVELS, LEVEL_LABEL, DEFAULT_CONFIG, KALYAN_MASTER_FIELDS, type GroupKey } from '../email/config';
 import { queueSend, cancelSend, UNDO_SECONDS } from '../email/sendQueue';
-import { STAGES, STAGE_KEYS, makeQuote, priceItems } from '../email/quote';
+import { STAGES, STAGE_KEYS } from '../email/quote';
+import { conversationTable, searchBooks } from '../email/prices';
+import { normCode } from '../master/books';
+import { composeDraft } from '../email/compose';
+import { chooseDocuments, deleteDocument, listDocuments, saveDocument, suggestedDocuments } from '../email/documents';
 import { allMaster, saveMaster, bankQr, saveBankQr, MASTER_KEYS, type MasterKey } from '../master/values';
 import { readSuchi, previewSuchi, applySuchi, SUCHI_COLUMNS, suchiRows, type SuchiEntry } from '../master/suchi';
 import { confirmBatch, cancelBatch } from '../uploads/batches';
 import { importStock } from '../stock/stock';
 import { listKalyanCustomers, KALYAN_EXPORT_HEADER, kalyanExportRows } from '../kalyan/customers';
 import { kalyanYearOf } from '../kalyan/year';
-import { gmailAttachment } from '../connectors/gmail';
+import { gmailAttachment, gmailMessageBodies } from '../connectors/gmail';
 import type { MailboxRow } from '../connectors/types';
 
 const run = promisify(execFile);
@@ -56,13 +61,16 @@ function emailWhere(orgId: number, qs: URLSearchParams) {
 	const where = ['c.org_id=$1', 'c.primary_group is not null', readySql('c')];
 	const tab = qs.get('tab') || 'all';
 	if (tab === 'not_for_reply') where.push('c.not_for_reply');
+	else if (tab === 'needs_review') where.push('c.needs_review');
+	// vendors are not for reply but have their own tab
+	else if (tab === 'vendor') where.push(`c.primary_group = 'vendor'`);
 	else {
 		where.push('not c.not_for_reply');
 		if ((GROUPS as readonly any[]).some((g) => g.key === tab)) where.push(`c.primary_group = ${p(tab)}`);
 	}
 	const list = (k: string) => (qs.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
 	if (list('status').length) where.push(`c.reply_status = any(${p(list('status'))}::text[])`);
-	else if (qs.get('showSent') !== '1' && tab !== 'not_for_reply') where.push(`c.reply_status <> 'sent'`);
+	else if (qs.get('showSent') !== '1' && tab !== 'not_for_reply' && tab !== 'vendor') where.push(`c.reply_status <> 'sent'`);
 	if (list('criticality').length) where.push(`c.criticality = any(${p(list('criticality'))}::text[])`);
 	if (list('subtag').length) where.push(`c.sub_tags && ${p(list('subtag'))}::text[]`);
 	if (list('reason').length) where.push(`c.purposes && ${p(list('reason'))}::text[]`);
@@ -84,6 +92,8 @@ function emailWhere(orgId: number, qs: URLSearchParams) {
 	return { where: where.join(' and '), params };
 }
 
+const inlineCache = new Map<string, string>();
+
 export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: number) => Promise<unknown>; kickUploads: () => Promise<void> }) {
 	// ── Emails ──
 	r.get('/api/emails', async (ctx) => {
@@ -96,6 +106,7 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const offset = Math.max(0, Number(qs.get('offset')) || 0);
 		const rows = await q<any>(
 			`select c.id, c.subject, c.primary_group, c.sub_tags, c.purposes, c.criticality, c.completeness, c.reply_status, c.not_for_reply, c.last_inbound_at, c.last_message_at,
+			        c.needs_review, c.review_reason, c.ai_extract->>'category' as ai_category, (c.ai_extract->>'confidence')::float as ai_confidence,
 			        jsonb_array_length(c.open_questions) as questions, c.reader_language, c.summary, c.message_count,
 			        li.from_name, li.from_address, li.snippet, li.has_attachments, mb.addresses as mailboxes, d.id as draft_id, d.status as draft_status, d.send_at
 			   from conversations c
@@ -117,7 +128,8 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const openQ = (await one<any>(`select count(distinct x->>'key')::int as n from conversations c, jsonb_array_elements(c.open_questions) x where c.org_id=$1 and not c.not_for_reply and c.reply_status in ('pending','ready') and ${readySql('c')}`, [orgId]))!.n;
 		const bulk = (await one<any>(`select count(*)::int n from bulk_requests b join conversations c on c.id=b.conversation_id where b.org_id=$1 and b.stage not in ('closed') and ${readySql('c')}`, [orgId]))!.n;
 		const views = await q<any>('select id, name, query from saved_views where user_id=$1 order by name', [ctx.user!.id]);
-		return { groups: GROUPS, subTags: SUBTAG_LABEL, levels: LEVELS.map((l) => ({ key: l, label: LEVEL_LABEL[l] })), counts, mailboxes, syncDays: cfg.syncDays, openQuestions: openQ, bulkOpen: bulk, views, stages: STAGES, undoSeconds: UNDO_SECONDS };
+		const review = (await one<any>(`select count(*)::int n from conversations c where c.org_id=$1 and c.needs_review and c.primary_group is not null and ${readySql('c')}`, [orgId]))!.n;
+		return { groups: GROUPS, subTags: SUBTAG_LABEL, levels: LEVELS.map((l) => ({ key: l, label: LEVEL_LABEL[l] })), counts, mailboxes, syncDays: cfg.syncDays, openQuestions: openQ, bulkOpen: bulk, needsReview: review, views, stages: STAGES, undoSeconds: UNDO_SECONDS };
 	});
 
 	r.get('/api/emails/:id', async (ctx) => {
@@ -144,7 +156,9 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const mailboxes = await q<any>('select address from mailboxes where id = any($1::bigint[])', [c.mailbox_ids]);
 		const draft = await getDraftForConversation(id, ctx.user!.orgId);
 		const bulk = await one<any>('select id, stage, items, totals, value, quote_no, quote_at, notes, updated_at from bulk_requests where conversation_id=$1', [id]);
-		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, facts: FACTS, ready: true };
+		const prices = (await conversationTable(id))?.table || null;
+		const suggestedDocs = await suggestedDocuments(ctx.user!.orgId, c.ai_extract?.suggested_documents || []);
+		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, prices, suggestedDocs, facts: FACTS, ready: true };
 	});
 
 	/** Staff edit the group, sub-tags, criticality or "not for reply"; their choice is kept. */
@@ -167,7 +181,22 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		}
 		if (b.not_for_reply !== undefined) sets.push(`not_for_reply=${p(!!b.not_for_reply)}`, 'not_for_reply_locked=true');
 		if (b.unlockGroup) sets.push('group_locked=false');
+		if (b.reviewed) sets.push('needs_review=false', 'review_reason=null');
 		if (!sets.length) throw new HttpError(400, 'Nothing to change');
+		// a change of tab is a correction of Claude: kept as an example for future emails, and the email leaves Needs review
+		if (b.primary_group !== undefined) {
+			const cur = await one<any>(`select c.primary_group, c.sub_tags, c.subject, c.ai_extract, (select coalesce(e.body_clean, e.body_text) from emails e where e.conversation_id=c.id and e.direction='inbound' order by e.sent_at desc limit 1) as body
+			   from conversations c where c.id=$1 and c.org_id=$2`, [id, ctx.user!.orgId]);
+			if (!cur) throw new HttpError(404, 'Email not found');
+			sets.push('needs_review=false', 'review_reason=null');
+			const allowed = GROUPS.find((g) => g.key === b.primary_group)!.subTags as readonly string[];
+			const tags: string[] = (Array.isArray(b.sub_tags) ? b.sub_tags : []).filter((t: string) => allowed.includes(t));
+			const changed = cur.primary_group !== b.primary_group || String(cur.sub_tags?.[0] || '') !== String(tags[0] || '');
+			if (cur.ai_extract && changed) {
+				await q(`insert into classification_corrections (org_id, conversation_id, subject, snippet, from_category, to_category, to_sub_tag, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+					[ctx.user!.orgId, id, cur.subject, String(cur.body || '').replace(/\s+/g, ' ').slice(0, 400), cur.primary_group, b.primary_group, tags[0] || null, b.note ? String(b.note).slice(0, 300) : null, ctx.user!.email]);
+			}
+		}
 		await q(`update conversations set ${sets.join(', ')}, needs_enrich=true where id=$1 and org_id=$2`, params);
 		await audit(ctx, 'email.tagged', 'conversation', id, b);
 		await enrichConversation(id);
@@ -234,7 +263,7 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const d = await getDraftForConversation(id, ctx.user!.orgId);
 		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
 		const { askLLM, aiPaused, aiProvider } = await import('../ai/llm');
-		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Rewriting needs AI: choose Claude or Gemini and add its key in Settings → AI. Without it, edit the text directly.');
+		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Rewriting needs Claude: add its key in Settings → AI. Without it, edit the text directly.');
 		if (await aiPaused()) throw new HttpError(503, 'The AI is paused (quota). Try again later or edit the text directly.');
 		const last = await one<any>(`select from_name, body_clean, body_text from emails where conversation_id=$1 and direction='inbound' order by sent_at desc limit 1`, [id]);
 		const before = stripOk(d.body);
@@ -289,9 +318,58 @@ Rules:
 		const mb = await one<MailboxRow>('select * from mailboxes where id=$1', [e.mailbox_id]);
 		if (!mb || !['gmail', 'gmail_app'].includes(mb.provider)) throw new HttpError(400, 'This attachment can only be opened in the mailbox itself');
 		const bytes = await gmailAttachment(mb, e.provider_message_id, a.id);
-		const inline = /^(image\/|application\/pdf)/.test(a.mimeType) && ctx.query.get('download') !== '1';
-		return new Response(bytes as any, { headers: { 'content-type': a.mimeType || 'application/octet-stream', 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${String(a.filename).replace(/"/g, '')}"`, 'cache-control': 'private, max-age=3600' } });
+		// previewable types open in the browser; anything else (and SVG, which can carry script) downloads; the response is
+		// sandboxed so nothing in it can run as Gita Mail
+		const inline = /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf|text\/plain)$/i.test(a.mimeType || '') && ctx.query.get('download') !== '1';
+		const name = String(a.filename).replace(/["\r\n]/g, '');
+		return new Response(bytes as any, { headers: {
+			'content-type': inline ? a.mimeType : 'application/octet-stream',
+			'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+			'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600' } });
 	});
+	/**
+	 * One email as it was sent, for the reading panel: sanitised HTML in a frame document (remote images blocked unless
+	 * images=1), inline images embedded. Emails read before the HTML was kept are fetched from Gmail once and stored.
+	 */
+	r.get('/api/emails/message/:emailId/view', async (ctx) => {
+		const id = Number(ctx.params.emailId);
+		if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(404, 'Email not found');
+		const e = await one<any>(`select e.id, e.provider_message_id, e.attachments, e.mailbox_id, e.body_html, e.body_text, e.html_checked from emails e where e.id=$1 and e.org_id=$2`, [id, ctx.user!.orgId]);
+		if (!e) throw new HttpError(404, 'Email not found');
+		const mb = e.mailbox_id ? await one<MailboxRow>('select * from mailboxes where id=$1', [e.mailbox_id]) : null;
+		const gmail = !!mb && ['gmail', 'gmail_app'].includes(mb.provider) && !!e.provider_message_id;
+		let html: string | null = e.body_html;
+		let attachments: any[] = e.attachments || [];
+		if (!html && !e.html_checked && gmail) {
+			try {
+				const b = await gmailMessageBodies(mb!, e.provider_message_id);
+				html = b.html || null;
+				if (b.attachments.length) attachments = b.attachments;
+				await q('update emails set body_html=$2, html_checked=true, attachments=$3 where id=$1', [id, html && html.length <= 1_000_000 ? html : null, JSON.stringify(attachments)]);
+			} catch (err: any) {
+				console.error('[view] could not fetch the HTML of email', id, err.message);
+			}
+		}
+		const inline: Record<string, string> = {};
+		if (html && gmail) {
+			for (const a of attachments.filter((x) => x.contentId && /^image\/(png|jpe?g|gif|webp)$/i.test(x.mimeType) && x.size <= 600_000).slice(0, 8)) {
+				const key = `${id}:${a.contentId}`;
+				let data = inlineCache.get(key);
+				if (!data) {
+					try { data = `data:${a.mimeType};base64,${(await gmailAttachment(mb!, e.provider_message_id, a.id)).toString('base64')}`; } catch { continue; }
+					inlineCache.set(key, data);
+					if (inlineCache.size > 200) inlineCache.delete(inlineCache.keys().next().value!);
+				}
+				inline[a.contentId] = data;
+			}
+		}
+		const safe = html ? sanitizeEmailHtml(html, { inline, remoteImages: ctx.query.get('images') === '1' }) : { html: plainToHtml(e.body_text || ''), blockedImages: 0 };
+		return {
+			doc: frameDocument(safe.html), blockedImages: safe.blockedImages, html: !!html,
+			attachments: attachments.map((a, i) => ({ idx: i, filename: a.filename, mimeType: a.mimeType, size: a.size, inline: !!a.inline })),
+		};
+	});
+
 	/** Reads book codes and quantities from an attached order list (Excel, CSV or PDF) for the quote builder. */
 	r.post('/api/emails/attachment/:emailId/:idx/read', async (ctx) => {
 		const e = await one<any>(`select e.provider_message_id, e.attachments, e.mailbox_id from emails e where e.id=$1 and e.org_id=$2`, [Number(ctx.params.emailId), ctx.user!.orgId]);
@@ -351,7 +429,7 @@ Rules:
 		const stages = (qs.get('stage') || '').split(',').filter((s) => STAGE_KEYS.includes(s));
 		if (stages.length) where.push(`b.stage = any(${p(stages)}::text[])`);
 		const t = (qs.get('q') || '').trim();
-		if (t) { const x = p(`%${t}%`); where.push(`(c.subject ilike ${x} or b.quote_no ilike ${x} or li.from_name ilike ${x} or li.from_address ilike ${x} or b.items::text ilike ${x})`); }
+		if (t) { const x = p(`%${t}%`); where.push(`(c.subject ilike ${x} or li.from_name ilike ${x} or li.from_address ilike ${x} or b.items::text ilike ${x})`); }
 		const SORT: Record<string, string> = { updated: 'b.updated_at', received: 'c.last_inbound_at', value: 'b.value', stage: `array_position(array[${STAGE_KEYS.map((s) => `'${s}'`).join(',')}], b.stage)`, sender: 'lower(li.from_name)', subject: 'lower(c.subject)', criticality: `array_position(array['critical','high','medium','low'], c.criticality)` };
 		const dir = qs.get('dir') === 'asc' ? 'asc' : 'desc';
 		return q<any>(
@@ -369,17 +447,83 @@ Rules:
 		await audit(ctx, 'bulk.updated', 'bulk_request', Number(ctx.params.id), b);
 		return { success: true };
 	});
-	r.post('/api/quote/price', async (ctx) => priceItems(ctx.user!.orgId, Array.isArray(ctx.body?.items) ? ctx.body.items : [], !!ctx.body?.international));
-	r.post('/api/bulk/:id/quote', async (ctx) => {
-		requireRole(ctx.user, 'analyst');
-		const res = await makeQuote(ctx.user!.orgId, ctx.user!.id, Number(ctx.params.id), Array.isArray(ctx.body?.items) ? ctx.body.items : []);
-		await audit(ctx, 'bulk.quote_made', 'bulk_request', Number(ctx.params.id), { quoteNo: res.quoteNo, total: res.totals.total });
-		return res;
+	// ── Standard documents (Settings → Documents) and the documents attached to a reply ──
+	r.get('/api/documents', async (ctx) => listDocuments(ctx.user!.orgId));
+	r.post('/api/documents', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const b = ctx.body || {};
+		const id = await saveDocument(ctx.user!.orgId, ctx.user!.email, null, { name: b.name, description: b.description, fileName: b.fileName, type: b.type, bytes: fileBytes(b) });
+		await audit(ctx, 'document.added', 'document', id, { name: b.name, fileName: b.fileName });
+		return { id };
 	});
-	r.get('/api/bulk/:id/quote.pdf', async (ctx) => {
-		const b = await one<any>('select quote_no, quote_pdf from bulk_requests where id=$1 and org_id=$2', [Number(ctx.params.id), ctx.user!.orgId]);
-		if (!b?.quote_pdf) throw new HttpError(404, 'No quote has been made yet');
-		return new Response(b.quote_pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="Gita-Press-Quote-${b.quote_no}.pdf"` } });
+	r.put('/api/documents/:id', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const b = ctx.body || {};
+		const id = await saveDocument(ctx.user!.orgId, ctx.user!.email, Number(ctx.params.id), { name: b.name, description: b.description, active: b.active, fileName: b.fileName, type: b.type, bytes: b.data ? fileBytes(b) : null });
+		await audit(ctx, b.data ? 'document.replaced' : 'document.updated', 'document', id, { name: b.name, fileName: b.fileName });
+		return { id };
+	});
+	r.del('/api/documents/:id', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		await deleteDocument(ctx.user!.orgId, Number(ctx.params.id));
+		await audit(ctx, 'document.deleted', 'document', Number(ctx.params.id));
+		return { success: true };
+	});
+	r.get('/api/documents/:id/file', async (ctx) => {
+		const d = await one<any>('select filename, mime, data from documents where id=$1 and org_id=$2 and data is not null', [Number(ctx.params.id), ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'No file for this document');
+		const ascii = String(d.filename || 'document.pdf').replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+		return new Response(d.data, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(d.filename || 'document.pdf')}`, 'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' } });
+	});
+	r.put('/api/emails/:id/attachments', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const id = Number(ctx.params.id);
+		const d = await one<any>('select d.id, d.status, d.attachments from reply_drafts d join conversations c on c.id=d.conversation_id where d.conversation_id=$1 and c.org_id=$2', [id, ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
+		if (d.status === 'sent' || d.status === 'queued') throw new HttpError(400, 'This reply has already been sent or is being sent');
+		const docs = await chooseDocuments(ctx.user!.orgId, Array.isArray(ctx.body?.documentIds) ? ctx.body.documentIds : []);
+		const others = ((d.attachments || []) as any[]).filter((a) => a?.kind !== 'document');
+		await q('update reply_drafts set attachments=$2, updated_at=now(), updated_by=$3 where id=$1', [d.id, JSON.stringify([...others, ...docs]), ctx.user!.id]);
+		await audit(ctx, 'reply.attachments', 'conversation', id, { documents: docs.map((x) => x.name) });
+		return { attachments: docs };
+	});
+
+	// ── The price table in a reply: edit books and quantities; prices always come from the book list ──
+	r.get('/api/books/search', async (ctx) => searchBooks(ctx.user!.orgId, String(ctx.query.get('q') || '').slice(0, 80)));
+	r.put('/api/emails/:id/price-items', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const id = Number(ctx.params.id);
+		const c = await one<any>('select id from conversations where id=$1 and org_id=$2', [id, ctx.user!.orgId]);
+		if (!c) throw new HttpError(404, 'Email not found');
+		const b = ctx.body || {};
+		if (b.reset) await q('update conversations set price_items_edited=false, needs_enrich=true where id=$1', [id]);
+		else {
+			const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map((i: any) => ({ code: normCode(String(i.code || '')), qty: Math.max(1, Math.min(100000, Math.round(Number(i.qty) || 1))), qty_stated: true }))
+				.filter((i: any) => i.code);
+			await q('update conversations set price_items=$2, price_items_edited=true, needs_enrich=true where id=$1', [id, JSON.stringify(items)]);
+		}
+		// a reply someone has not edited is rebuilt with the new table (and Claude composes it again in the background)
+		await enrichConversation(id);
+		await audit(ctx, 'email.price_table', 'conversation', id, b.reset ? { reset: true } : { items: b.items?.length });
+		return (await conversationTable(id))?.table || null;
+	});
+	/** Recompose the reply with Claude from the current facts and price table, with the staff's additional instructions. */
+	r.post('/api/emails/:id/recompose', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const id = Number(ctx.params.id);
+		const d = await one<any>('select d.id, d.status from reply_drafts d join conversations c on c.id=d.conversation_id where d.conversation_id=$1 and c.org_id=$2', [id, ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
+		if (d.status === 'sent') throw new HttpError(400, 'This reply has already been sent');
+		if (d.status === 'queued') throw new HttpError(400, 'This reply is being sent; undo first');
+		const instructions = ctx.body?.instructions === undefined ? undefined : String(ctx.body.instructions || '').trim();
+		// rebuild the facts (current answers, current price table) over any edits, then compose
+		await q(`update reply_drafts set edited=false, facts_body=null where id=$1`, [d.id]);
+		await q('update conversations set needs_enrich=true where id=$1', [id]);
+		await enrichConversation(id);
+		const r2 = await composeDraft(id, { instructions });
+		await enrichConversation(id);
+		await audit(ctx, 'reply.recomposed', 'conversation', id, { ok: r2.ok, instructions: !!instructions });
+		return { ok: r2.ok, problems: r2.problems, draft: await getDraftForConversation(id, ctx.user!.orgId) };
 	});
 
 	// ── Master data: bank, discount, freight, Kalyan prices ──
