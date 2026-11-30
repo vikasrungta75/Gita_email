@@ -1,11 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdCheckCircle, MdErrorOutline, MdRefresh, MdSave } from 'react-icons/md';
+import { MdCheckCircle, MdErrorOutline, MdRefresh, MdSave, MdPsychology, MdDraw, MdDescription, MdQuestionAnswer, MdTimer, MdSmartToy, MdBusiness, MdInbox, MdMarkEmailRead, MdPeople, MdMonitorHeart, MdHistory } from 'react-icons/md';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, Loader, Modal, PageHead, Segmented, Switch } from '../../components/ui';
+import { SideNav, SideNavLayout } from '../../components/SideNav';
 import { EmailRules, PendingQuestions, DeleteEmailsCard } from './EmailSettings';
 import Mailboxes from './Mailboxes';
 import Users from './Users';
@@ -69,23 +70,24 @@ function ReanalyseCard() {
 }
 
 type Role = 'viewer' | 'analyst' | 'manager' | 'admin';
+type Tab = { v: string; l: string; min: Role; icon: ReactNode; hint: string; about: string };
 /** Two sections: what shapes the replies, and how the system runs. */
-const SECTIONS: { v: 'replies' | 'system'; l: string; d: string; tabs: { v: string; l: string; min: Role }[] }[] = [
-	{ v: 'replies', l: 'Replies', d: 'What Claude knows and follows, what goes into each reply, and how fast replies are due', tabs: [
-		{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst' },
-		{ v: 'replies', l: 'Signature and links', min: 'manager' },
-		{ v: 'documents', l: 'Documents', min: 'analyst' },
-		{ v: 'questions', l: 'Questions and standing answers', min: 'analyst' },
-		{ v: 'targets', l: 'Reply targets', min: 'analyst' },
-		{ v: 'ai', l: 'AI', min: 'admin' },
+const SECTIONS: { v: 'replies' | 'system'; l: string; d: string; tabs: Tab[] }[] = [
+	{ v: 'replies', l: 'Replies', d: 'What Claude knows and writes', tabs: [
+		{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst', icon: <MdPsychology />, hint: 'What Claude follows and knows', about: 'Every skill and fact Claude uses to read and answer email, with versions, approvals and learning from sent replies.' },
+		{ v: 'replies', l: 'Signature and links', min: 'manager', icon: <MdDraw />, hint: 'Signature, logo, ordering links', about: 'How every reply ends: the signature in English and Hindi, the logo, the branch details and the ordering links.' },
+		{ v: 'documents', l: 'Documents', min: 'analyst', icon: <MdDescription />, hint: 'PDFs to attach', about: 'Payment information, branch details, discount and postage, and the book list, made from Master data in the Gita Press style, plus any PDF you upload.' },
+		{ v: 'questions', l: 'Questions', min: 'analyst', icon: <MdQuestionAnswer />, hint: 'Open questions, standing answers', about: 'What replies are still waiting for, answered once for every email, and the standing answers in use.' },
+		{ v: 'targets', l: 'Reply targets', min: 'analyst', icon: <MdTimer />, hint: 'How fast each kind is due', about: 'The starting level of each tab and how many working days a reply may wait before it becomes High or Critical.' },
+		{ v: 'ai', l: 'AI', min: 'admin', icon: <MdSmartToy />, hint: 'Claude models and key', about: 'The Claude models for reading and for writing, the API key and the analysis queue.' },
 	] },
-	{ v: 'system', l: 'System', d: 'Organisation, mailboxes, users, status and the audit log', tabs: [
-		{ v: 'general', l: 'Organisation', min: 'manager' },
-		{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst' },
-		{ v: 'mail', l: 'Reading mail', min: 'analyst' },
-		{ v: 'users', l: 'Users and access', min: 'manager' },
-		{ v: 'status', l: 'Status and start again', min: 'analyst' },
-		{ v: 'audit', l: 'Audit log', min: 'admin' },
+	{ v: 'system', l: 'System', d: 'How Gita Mail runs', tabs: [
+		{ v: 'general', l: 'Organisation', min: 'manager', icon: <MdBusiness />, hint: 'Name, domains, data protection', about: 'The organisation, your staff email domains, reading and analysis, and data protection.' },
+		{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst', icon: <MdInbox />, hint: 'Gmail and Outlook', about: 'The mailboxes Gita Mail reads, and their connection.' },
+		{ v: 'mail', l: 'Reading mail', min: 'analyst', icon: <MdMarkEmailRead />, hint: 'Sync window, Kalyan year', about: 'How far back and how often mail is read, and the Kalyan year and columns kept.' },
+		{ v: 'users', l: 'Users and access', min: 'manager', icon: <MdPeople />, hint: 'Who can sign in', about: 'Who can sign in and what each person can see and change.' },
+		{ v: 'status', l: 'Status and start again', min: 'analyst', icon: <MdMonitorHeart />, hint: 'Health, re-analyse, start again', about: 'Whether everything is working, re-analysing recent email, and starting again with Skills & Knowledge.' },
+		{ v: 'audit', l: 'Audit log', min: 'admin', icon: <MdHistory />, hint: 'Who changed what', about: 'Every change, with who made it and when.' },
 	] },
 ];
 // old tab names → where they are now
@@ -100,44 +102,40 @@ export function SettingsRedirect({ tab, sub }: { tab: string; sub?: string }) {
 	return <Navigate to={`/admin/settings?${sp.toString()}`} replace />;
 }
 
-/** Settings in two sections, Replies and System, each with a few tabs. */
+/** Settings in two sections, Replies and System, as a menu beside the page. */
 export default function Settings() {
 	const { can } = useAuth();
 	const [sp, setSp] = useSearchParams();
 	// master data has its own page now (Admin → Master data)
 	if (['master', 'addresses'].includes(sp.get('tab') || '')) return <Navigate to={`/admin/master?sub=${sp.get('tab') === 'addresses' ? 'locations' : sp.get('sub') || 'books'}`} replace />;
 	const sections = SECTIONS.map((x) => ({ ...x, tabs: x.tabs.filter((t) => can(t.min)) })).filter((x) => x.tabs.length);
+	const all = sections.flatMap((x) => x.tabs);
 	const asked = MOVED[sp.get('tab') || ''] || sp.get('tab');
-	const section = sections.find((x) => x.tabs.some((t) => t.v === asked)) || sections.find((x) => x.v === sp.get('section')) || sections[0];
-	const tab = section?.tabs.find((t) => t.v === asked)?.v || section?.tabs[0]?.v;
-	if (!section) return null;
+	const cur = all.find((t) => t.v === asked) || all[0];
+	if (!cur) return null;
+	const tab = cur.v;
 	return (
 		<>
-			<PageHead kw="Settings" sub="Replies: what Claude knows and follows and what goes into each reply. System: organisation, mailboxes, users and status. Master data (books, prices, sets, postage, branches, bank) has its own page." />
-			<div className="settings-sections mb-16" role="tablist" aria-label="Settings sections">
-				{sections.map((x) => (
-					<button key={x.v} role="tab" aria-selected={x.v === section.v} className={`settings-section ${x.v === section.v ? 'on' : ''}`} onClick={() => setSp({ tab: x.tabs[0].v }, { replace: true })}>
-						<b>{x.l}</b><span>{x.d}</span>
-					</button>
-				))}
-			</div>
-			<div className="mb-16" style={{ overflowX: 'auto' }}>
-				<Segmented value={tab} options={section.tabs.map(({ v, l }) => ({ v, l }))} onChange={(v) => setSp({ tab: v }, { replace: true })} />
-			</div>
-			<div className="settings-tab">
-				{tab === 'general' && <OrgSettings part="general" />}
-				{tab === 'replies' && <OrgSettings part="replies" />}
-				{tab === 'documents' && <Documents />}
-				{tab === 'ai' && <AiSettings />}
-				{tab === 'kb' && <SkillsKnowledge />}
-				{tab === 'targets' && <EmailRules part="targets" />}
-				{tab === 'mail' && <EmailRules part="mail" />}
-				{tab === 'questions' && <PendingQuestions />}
-				{tab === 'mailboxes' && <Mailboxes />}
-				{tab === 'users' && <Users />}
-				{tab === 'status' && <><SystemStatus /><Processing />{can('admin') && <DeleteEmailsCard />}</>}
-				{tab === 'audit' && <Audit />}
-			</div>
+			<PageHead kw="Settings" sub="Replies: what Claude knows and writes. System: how Gita Mail runs. Books, prices, sets, postage, branches and bank details are in Master data." />
+			<SideNavLayout
+				nav={<SideNav label="Settings" value={tab} onChange={(v) => setSp({ tab: v }, { replace: true })}
+					groups={sections.map((x) => ({ title: x.l, hint: x.d, items: x.tabs.map(({ v, l, icon, hint }) => ({ v, l, icon, hint })) }))} />}
+				title={cur.l} hint={cur.about}>
+				<div className="settings-tab">
+					{tab === 'general' && <OrgSettings part="general" />}
+					{tab === 'replies' && <OrgSettings part="replies" />}
+					{tab === 'documents' && <Documents />}
+					{tab === 'ai' && <AiSettings />}
+					{tab === 'kb' && <SkillsKnowledge />}
+					{tab === 'targets' && <EmailRules part="targets" />}
+					{tab === 'mail' && <EmailRules part="mail" />}
+					{tab === 'questions' && <PendingQuestions />}
+					{tab === 'mailboxes' && <Mailboxes />}
+					{tab === 'users' && <Users />}
+					{tab === 'status' && <div className="col gap-16"><SystemStatus />{can('admin') && <ReanalyseCard />}<Processing />{can('admin') && <DeleteEmailsCard />}</div>}
+					{tab === 'audit' && <Audit />}
+				</div>
+			</SideNavLayout>
 		</>
 	);
 }
@@ -164,15 +162,19 @@ function useOrgForm() {
 		onError: (e: any) => toast(e.message, 'error'),
 	});
 	const set = (patch: any) => { setForm({ ...form, ...patch }); setDirty(true); };
-	return { form, set, save, dirty };
+	const discard = () => { if (s.data) { setForm({ name: s.data.name, internalDomains: s.data.internalDomains.join(', '), ...s.data.settings }); setDirty(false); } };
+	return { form, set, save, dirty, discard };
 }
 
-function SaveBar({ dirty, save, admin }: { dirty: boolean; save: any; admin: boolean }) {
+/** Appears at the bottom of the screen while there are unsaved changes. */
+function SaveBar({ dirty, save, admin, onDiscard }: { dirty: boolean; save: any; admin: boolean; onDiscard: () => void }) {
 	if (!admin) return <div className="small faint mb-16">Only admins can change these settings.</div>;
+	if (!dirty) return null;
 	return (
-		<div className="row mb-16" style={{ justifyContent: 'flex-end', gap: 12 }}>
-			{dirty && <span className="small" style={{ color: COLORS.amber }}>Unsaved changes</span>}
-			<button className="btn primary" onClick={() => save.mutate()} disabled={save.isPending || !dirty}><MdSave /> Save settings</button>
+		<div className="save-bar" role="region" aria-label="Unsaved changes">
+			<span className="small"><b>Unsaved changes</b> on this page</span>
+			<span className="row gap-8"><button className="btn ghost" onClick={onDiscard} disabled={save.isPending}>Discard</button>
+				<button className="btn primary" onClick={() => save.mutate()} disabled={save.isPending}><MdSave /> {save.isPending ? 'Saving…' : 'Save settings'}</button></span>
 		</div>
 	);
 }
@@ -180,9 +182,9 @@ function SaveBar({ dirty, save, admin }: { dirty: boolean; save: any; admin: boo
 function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 	const { can } = useAuth();
 	const admin = can('admin');
-	const { form, set, save, dirty } = useOrgForm();
+	const { form, set, save, dirty, discard } = useOrgForm();
 	if (!form) return <Loader />;
-	const wrap = (children: ReactNode) => <><SaveBar dirty={dirty} save={save} admin={admin} />{children}</>;
+	const wrap = (children: ReactNode) => <>{children}<SaveBar dirty={dirty} save={save} admin={admin} onDiscard={discard} /></>;
 	if (part === 'general') return wrap(
 		<div className="grid g-2">
 			<div className="col gap-16">
@@ -193,8 +195,12 @@ function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 							<span className="hint">Senders on these domains are treated as your staff, so their emails count as replies, not customer messages.</span></div>
 					</div>
 				</Card>
-				<Card title="Analysis and health" accent={COLORS.saffron}>
+				<Card title="Reading and analysis" accent={COLORS.saffron}>
 					<div className="col gap-16">
+						<div className="field"><label>History read when a mailbox is first connected</label>
+							<select className="input" disabled={!admin} value={form.defaultBackfillDays || 90} onChange={(e) => set({ defaultBackfillDays: Number(e.target.value) })}>
+								<option value={30}>30 days</option><option value={90}>90 days (recommended)</option><option value={180}>180 days</option><option value={365}>365 days</option>
+							</select></div>
 						<div className="grid g-2">
 							<div className="field"><label>Reply SLA (hours)</label><input className="input" type="number" disabled={!admin} value={form.slaHours} onChange={(e) => set({ slaHours: Number(e.target.value) })} /></div>
 							<div className="field"><label>Health window (days)</label><input className="input" type="number" disabled={!admin} value={form.analysisWindowDays} onChange={(e) => set({ analysisWindowDays: Number(e.target.value) })} /></div>
@@ -216,24 +222,12 @@ function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 	);
 	return wrap(
 		<div className="col gap-16">
-			<Card title={<h2><span className="kw">Reply</span> drafts</h2>} accent={COLORS.amber}
+			<Card title="Drafting replies" accent={COLORS.amber}
 				sub="A complete reply is drafted for every email waiting on an answer. It stays in Gita Mail until someone presses Send.">
-				<div className="col gap-16">
-					<Switch checked={form.autoDrafts} onChange={(v) => admin && set({ autoDrafts: v })} label="Draft a reply for every email that needs one" />
-					<div className="field"><label>Reference information for replies</label>
-						<textarea className="input" rows={7} disabled={!admin} value={form.replyKnowledge || ''} onChange={(e) => set({ replyKnowledge: e.target.value })}
-							placeholder={'Facts the AI may use instead of leaving a yellow placeholder, for example:\nVPP orders are dispatched within 3 to 5 working days.\nKalyan annual subscription: Rs 300, starts from the January issue.'} />
-						<span className="hint">Stock and prices come from the Tally uploads (Inventory) and addresses from the Addresses tab, so they need not be typed here. Default replies and FAQs are in <a href="/help#templates">Help and templates</a>.</span></div>
-					<div className="grid g-2">
-						<div className="field"><label>History read when a mailbox is first connected (days)</label>
-							<select className="input" disabled={!admin} value={form.defaultBackfillDays || 90} onChange={(e) => set({ defaultBackfillDays: Number(e.target.value) })}>
-								<option value={30}>30 days</option><option value={90}>90 days (recommended)</option><option value={180}>180 days</option><option value={365}>365 days</option>
-							</select></div>
-					</div>
-				</div>
+				<Switch checked={form.autoDrafts} onChange={(v) => admin && set({ autoDrafts: v })} label="Draft a reply for every email that needs one" />
+				<div className="xs faint mt-8">Facts and instructions for replies are kept in <a href="/admin/settings?tab=kb">Skills & Knowledge</a>; prices, stock, sets, postage, branches and bank details come from <a href="/admin/master">Master data</a>.</div>
 			</Card>
 			<SignatureCard form={form} set={set} admin={admin} />
-			{admin && <ReanalyseCard />}
 		</div>,
 	);
 }

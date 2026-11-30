@@ -183,8 +183,12 @@ Sets, prices and postage (below).
 
 ## Settings
 
-Settings has two sections. **Replies**: what Claude knows and follows and what goes into each reply. **System**: the
-organisation, mailboxes, users, status and the audit log. Master data has its own page.
+Settings has a menu on the left in two sections. **Replies**: what Claude knows and writes. **System**: how Gita
+Mail runs. Each page shows its title and what it is for. On a page with settings to save (Organisation, Signature
+and links), a bar appears at the bottom while there are unsaved changes, with **Save settings** and **Discard**.
+Master data has its own page, with the same kind of menu: **Books and prices** (Books (combined), Book list (Suchi),
+Book links, Sets, prices and postage), **Charges and payment** (Discount details, Freight charges, Bank details) and
+**Places and lists** (Locations, Others).
 
 **Replies**
 * **Skills & Knowledge**: what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
@@ -208,7 +212,7 @@ organisation, mailboxes, users, status and the audit log. Master data has its ow
   approval. Changes to entries Gita Mail pre-filled or someone edited always wait under **Waiting for approval**,
   shown line by line. Names, addresses, phone, order and tracking numbers and prices are never learned. **Runs** lists
   each run and what it changed.
-* **Signature and links**: the signature in English and in Hindi (the draft uses the reader's language), the Gita
+* **Signature and links**: whether a reply is drafted for every email; the signature in English and in Hindi (the draft uses the reader's language), the Gita
   Press logo beside it, and the address, phone and email of the reader's branch (or the head office) with the website;
   a preview shows a sent reply in each language; the **ordering links** (website and Amazon) added to every purchase
   reply. In any email, **Preview as sent** shows the reply exactly as the reader will see it.
@@ -233,13 +237,14 @@ organisation, mailboxes, users, status and the audit log. Master data has its ow
   **Analysis by AI** shows how many are waiting, with **Analyse the waiting emails now**.
 
 **System**
-* **Organisation**: the name, internal email domains, reply SLA and health window, newsletters, and **Data
-  protection** (redact card, bank, ID and password details before AI analysis; how long email text is kept). How the
+* **Organisation**: the name, internal email domains, the history read when a mailbox is first connected, reply SLA
+  and health window, newsletters, and **Data protection** (redact card, bank, ID and password details before AI analysis; how long email text is kept). How the
   system is secured is described in Help → Security and privacy.
 * **Mailboxes**: connect and reconnect Gmail and Outlook mailboxes.
 * **Reading mail**: sync window (30/60/90 days) and interval; the Kalyan year start; the Kalyan columns kept.
 * **Users and access**: who can sign in and what they can see.
-* **Status and start again** (admin):
+* **Status and start again** (admin): system status, AI usage, **Re-analyse email** (run Claude again over the last
+  few days), the analysis queue, and:
   * **Start again with Skills & Knowledge**: first learns from all the replies Gita Press sent, then deletes every
     email from Gita Mail (they stay in Gmail) and reads the mailboxes again, so every email is analysed and answered
     afresh with the skills and knowledge. Skills & Knowledge (including what was learned and the corrections from

@@ -7,7 +7,8 @@ import OpsData from './OpsData';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdDownload, MdSave, MdUploadFile } from 'react-icons/md';
+import { MdDownload, MdSave, MdUploadFile, MdMenuBook, MdLink, MdLibraryBooks, MdLayers, MdPercent, MdLocalShipping, MdAccountBalance, MdPlace, MdTune } from 'react-icons/md';
+import { SideNav, SideNavLayout } from '../../components/SideNav';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -22,21 +23,37 @@ import DataTable from '../../components/DataTable';
 import { ViewSwitch } from '../../components/dash';
 import { LinksDashboard, SuchiDashboard } from './BookListInsight';
 
-const SUBS = [
-	{ v: 'locations', l: 'Locations' }, { v: 'others', l: 'Others' }, { v: 'bank', l: 'Bank details' }, { v: 'discount', l: 'Discount details' }, { v: 'freight', l: 'Freight charges' },
-	{ v: 'suchi', l: 'Book list (Suchi)' }, { v: 'links', l: 'Book links' }, { v: 'books', l: 'Books (combined)' }, { v: 'ops', l: 'Sets, prices and postage' },
+type Sub = 'locations' | 'others' | 'bank' | 'discount' | 'freight' | 'suchi' | 'links' | 'books' | 'ops';
+const GROUPS: { title: string; hint: string; items: { v: Sub; l: string; icon: JSX.Element; hint: string; about: string }[] }[] = [
+	{ title: 'Books and prices', hint: 'What a price table is built from', items: [
+		{ v: 'books', l: 'Books (combined)', icon: <MdLibraryBooks />, hint: 'One row per code, editable', about: 'Every book code with its titles, size, pages, carton, price and links. A price or size edited here is kept when the next Suchi is uploaded.' },
+		{ v: 'suchi', l: 'Book list (Suchi)', icon: <MdMenuBook />, hint: 'Upload the Suchi PDF or Excel', about: 'The Gita Press book list: titles, sizes, pages, books per carton and prices, with a dashboard and upload history.' },
+		{ v: 'links', l: 'Book links', icon: <MdLink />, hint: 'gitapress.org and Amazon', about: 'The website and Amazon links for each book, used in replies and to read Amazon links in email.' },
+		{ v: 'ops', l: 'Sets, prices and postage', icon: <MdLayers />, hint: 'Sets, price log, weights, India Post', about: 'Sets and combos, the price change log, book sizes and weights, Amazon ASINs and the India Post tariff for postage abroad.' },
+	] },
+	{ title: 'Charges and payment', hint: 'Discount, postage, bank', items: [
+		{ v: 'discount', l: 'Discount details', icon: <MdPercent />, hint: 'Bulk-order slabs', about: 'The discount on bulk orders by book value. Used in bulk replies and the discount PDF.' },
+		{ v: 'freight', l: 'Freight charges', icon: <MdLocalShipping />, hint: 'Postage in India, GST, packing', about: 'Postage within India by book value, and the GST and packing weight for postage abroad.' },
+		{ v: 'bank', l: 'Bank details', icon: <MdAccountBalance />, hint: 'Account, IFSC, SWIFT, UPI QR', about: 'The account readers pay into, with the UPI QR code. Only admins can change it, and every change is kept.' },
+	] },
+	{ title: 'Places and lists', hint: 'Branches and reference lists', items: [
+		{ v: 'locations', l: 'Locations', icon: <MdPlace />, hint: 'Head office and branches', about: 'The head office and every branch, in English and Hindi, used to name the reader\'s nearest branch.' },
+		{ v: 'others', l: 'Others', icon: <MdTune />, hint: 'Kalyan prices, couriers, statuses', about: 'Kalyan subscription prices, delivery partners and tracking sites, dispatch modes, order statuses and state spellings.' },
+	] },
 ];
+const ALL = GROUPS.flatMap((g) => g.items);
 
 export default function MasterHub() {
 	const [sp, setSp] = useSearchParams();
-	const sub = SUBS.find((s) => s.v === sp.get('sub'))?.v || 'books';
+	const cur = ALL.find((s) => s.v === sp.get('sub')) || ALL[0];
+	const sub = cur.v;
 	const { data } = useQuery({ queryKey: ['master-values'], queryFn: () => api('/master/values') });
 	return (
 		<>
 			<PageHead kw="Master" rest="data" sub="What changes rarely and every reply depends on. Changes are kept with who made them and when." />
-			<div className="mb-16" style={{ overflowX: 'auto' }}>
-				<Segmented value={sub} options={SUBS} onChange={(v) => { const n = new URLSearchParams(); n.set('sub', v); setSp(n, { replace: true }); }} />
-			</div>
+			<SideNavLayout title={cur.l} hint={cur.about}
+				nav={<SideNav label="Master data" value={sub} onChange={(v) => { const n = new URLSearchParams(); n.set('sub', v); setSp(n, { replace: true }); }}
+					groups={GROUPS.map((g) => ({ title: g.title, hint: g.hint, items: g.items.map(({ v, l, icon, hint }) => ({ v, l, icon, hint })) }))} />}>
 			{sub === 'locations' && <Addresses />}
 			{sub === 'others' && <><KalyanPrices data={data} /><div className="mt-16"><Mappings /></div></>}
 			{sub === 'bank' && <Bank data={data} />}
@@ -51,6 +68,7 @@ export default function MasterHub() {
 					<div className="xs">{data.history.map((h: any, i: number) => <div key={i}>{fmtDateTime(h.changed_at)} · {data.labels[h.key] || h.key} · {h.changed_by || 'system'}</div>)}</div>
 				</details>
 			)}
+			</SideNavLayout>
 		</>
 	);
 }
