@@ -1229,6 +1229,7 @@ r.patch('/api/settings', async (ctx) => {
 	invalidateOrg(ctx.user!.orgId);
 	// new ordering links go into every purchase reply not yet edited
 	if (linksChanged) await (await import('./email/enrich')).markAllForEnrich(ctx.user!.orgId);
+	if (JSON.stringify((cur.settings as any).branches || null) !== JSON.stringify((next as any).branches || null)) (await import('./master/values')).refreshDocsFor(ctx.user!.orgId, 'branches');
 	await audit(ctx, 'settings.updated', 'organisation', ctx.user!.orgId, ctx.body);
 	return { success: true };
 });

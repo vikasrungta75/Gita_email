@@ -248,7 +248,7 @@ export async function updateKb(orgId: number, by: string, id: number, b: any) {
 export async function deleteKb(orgId: number, id: number) {
 	const e = await one<any>('select source from kb_entries where id=$1 and org_id=$2', [id, orgId]);
 	if (!e) throw new HttpError(404, 'Entry not found');
-	if (e.source !== 'user') throw new HttpError(400, 'Entries Gita Mail pre-filled cannot be deleted; switch them off instead');
+	if (e.source === 'seed') throw new HttpError(400, 'Entries Gita Mail pre-filled cannot be deleted; switch them off instead');
 	await q('delete from kb_entries where id=$1', [id]);
 	invalidateKb(orgId);
 }

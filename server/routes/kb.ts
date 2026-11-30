@@ -6,8 +6,44 @@ import { one } from '../db';
 import { aiPaused, aiProvider, askLLM } from '../ai/llm';
 import { createKb, deleteKb, invalidateKb, lineDiff, listKb, restoreVersion, updateKb, versions, KNOWLEDGE_CATEGORIES } from '../kb/kb';
 import { GROUPS } from '../email/config';
+import { decideProposal, learnRuns, learnSettings, learningRunning, listProposals, runLearning, saveLearnSettings } from '../kb/learn';
+import { q } from '../db';
 
 export function registerKb(r: Router) {
+	// ── Learning from sent replies: weekly, or now ──
+	r.get('/api/kb/learning', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const orgId = ctx.user!.orgId;
+		const sent = await one<any>(`select count(*)::int as total, count(*) filter (where sent_at > now() - interval '7 days')::int as week from emails where org_id=$1 and direction='outbound' and not is_duplicate`, [orgId]);
+		return { settings: await learnSettings(orgId), running: learningRunning(orgId), runs: await learnRuns(orgId), proposals: await listProposals(orgId), sent, claude: aiProvider() !== 'heuristic' };
+	});
+	r.put('/api/kb/learning', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const s = await saveLearnSettings(ctx.user!.orgId, ctx.body || {});
+		await audit(ctx, 'kb.learning_settings', 'organisation', ctx.user!.orgId, ctx.body);
+		return s;
+	});
+	/** Learn now over a period (in the background; the page shows the run when it finishes). */
+	r.post('/api/kb/learning/run', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const orgId = ctx.user!.orgId;
+		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Learning needs Claude: add its key in Settings → AI');
+		if (learningRunning(orgId)) throw new HttpError(409, 'Learning is already running');
+		const days = Math.max(1, Math.min(3650, Math.round(Number(ctx.body?.days) || 7)));
+		const p = runLearning(orgId, { trigger: 'manual', days, by: ctx.user!.email });
+		await audit(ctx, 'kb.learning_run', 'organisation', orgId, { days });
+		if (ctx.body?.wait) return p;
+		p.catch((e) => console.error('[learn]', e.message));
+		return { started: true, days };
+	});
+	r.post('/api/kb/proposals/:id', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		try { await decideProposal(ctx.user!.orgId, Number(ctx.params.id), !!ctx.body?.approve, ctx.user!.email); }
+		catch (e: any) { throw new HttpError(400, e.message); }
+		await audit(ctx, ctx.body?.approve ? 'kb.proposal_approved' : 'kb.proposal_rejected', 'kb_proposal', Number(ctx.params.id));
+		return { success: true };
+	});
+
 	r.get('/api/kb', async (ctx) => {
 		requireRole(ctx.user, 'analyst');
 		return { entries: await listKb(ctx.user!.orgId), categories: KNOWLEDGE_CATEGORIES, groups: GROUPS.map((g) => ({ key: g.key, label: g.label })) };
@@ -58,4 +94,5 @@ export function registerKb(r: Router) {
 		invalidateKb(ctx.user!.orgId);
 		return { before, after, diff: lineDiff(before, after), warnings: lost.length ? [`Claude's text no longer has: ${lost.slice(0, 5).join(', ')}. Check before approving.`] : [] };
 	});
+
 }

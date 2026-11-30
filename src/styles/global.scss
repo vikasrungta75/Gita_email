@@ -2668,3 +2668,4 @@ input[type='range'] { accent-color: #2563EB; }
 .kb-body { white-space: pre-wrap; font-size: 12px; background: var(--bg-soft, #F8FAFC); border-radius: 6px; padding: 8px; margin: 0; max-height: 320px; overflow: auto; font-family: inherit; }
 .kb-diff { white-space: pre-wrap; font-size: 12px; margin: 0; max-height: 60vh; overflow: auto; border: 1px solid var(--border, #E5E7EB); border-radius: 6px; padding: 6px 0; font-family: ui-monospace, monospace;
 	div { padding: 1px 10px; } .d-add { background: #DCFCE7; color: #14532D; } .d-del { background: #FEE2E2; color: #7F1D1D; text-decoration: line-through; } .d-same { color: #475569; } }
+.badge.learned { margin-left: 6px; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: #FEF3C7; color: #92400E; font-weight: 600; }

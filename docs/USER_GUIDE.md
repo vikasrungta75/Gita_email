@@ -156,6 +156,11 @@ Book list (Suchi: the PDF or the Excel version; check summary first) · Book lin
 * **Reply drafts and signature** also holds the **ordering links** (website and Amazon) added to every purchase reply.
 * **Documents**: Payment information, Branch details, Discount structure, Book list with prices, and any other PDF:
   upload, replace, rename, view, delete. They are kept in the database, so the desktop and the cloud server work alike.
+  The four standard ones are **made by Gita Mail from Master data** in the Gita Press style (logo, heading in Hindi and
+  English, head office address, page numbers, the date): bank details with the UPI QR; the head office and every
+  branch; discount and postage slabs; every book with its code, English and Hindi title, size and price. They are made
+  again by themselves when the Master data changes (and once a day). **Make** (or **Make all from Master data**) makes
+  them now. Upload your own PDF instead and it is kept as it is.
 * **AI** (admins): Claude, rules only, or as in .env; the model for **reading and sorting emails** (Claude Haiku 5.5)
   and for **writing replies** (Claude Sonnet 5.5); the API key, stored encrypted and never shown again; **Test the
   key and model**. Changes apply at once, without a restart. Settings → AI takes priority over .env
@@ -169,6 +174,15 @@ Book list (Suchi: the PDF or the Excel version; check summary first) · Book lin
   change shown line by line, and nothing changes until you **Approve**. Every email Claude reads and every reply it
   writes uses the entries that are on. The fixed rules (exact free-books wording, no quotations, no stock counts,
   prices only from the book list) are also checked in the program, so editing a skill cannot switch them off.
+  **Learning from sent replies**: Claude reads the replies Gita Press sent (from Gita Mail or typed in Gmail) next to
+  the emails they answered — and above all the changes staff made to Gita Mail's drafts before sending — and improves
+  the skills and knowledge: for each tab a learned skill *How Gita Press answers: …* and a few learned facts, marked
+  **Learned**. It runs **every week** (choose the day and hour, India time; the first run looks back six months) or
+  **Learn now** over the last week, month, 3 months, year or all sent replies. With **Apply what is learned at once**
+  the learned entries change straight away (each change is a version you can restore); otherwise they wait for
+  approval. Changes to entries Gita Mail pre-filled or someone edited always wait under **Waiting for approval**,
+  shown line by line. Names, addresses, phone, order and tracking numbers and prices are never learned. **Runs** lists
+  each run and what it changed.
   **Email is analysed only by Claude.** Until the AI has analysed an email (no AI set up yet, a paused quota, an error)
   it is not shown in Emails at all (no tab, count or question); it appears in its group with a drafted reply once
   analysed. The rules engine is used only if you choose **Rules only** (or
@@ -179,6 +193,10 @@ Book list (Suchi: the PDF or the Excel version; check summary first) · Book lin
 * **Pending questions**: completeness by group, the weekly completeness trend, open questions by type, answer once for
   all emails, and the standing answers with how many emails each completed.
 * **Auto-send**: coming later; it cannot be switched on in this version.
+* **System status → Start again with Skills & Knowledge** (admin): first learns from all the replies Gita Press sent,
+  then deletes every email from Gita Mail (they stay in Gmail) and reads the mailboxes again, so every email is
+  analysed and answered afresh with the skills and knowledge. Skills & Knowledge (including what was learned and the
+  corrections from Needs review), documents, master data and everything else are kept.
 * **System status → Delete emails** (admin): deletes emails from Gita Mail only (they stay in Gmail), in two parts:
   **emails analysed by the AI**, **emails not analysed by the AI** (analysed by the rules engine earlier, or still
   waiting), or both. A backup is taken first. Optionally the mailboxes are read again so the deleted emails come back

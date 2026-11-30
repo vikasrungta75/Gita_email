@@ -26,6 +26,8 @@ import { conversationTable, searchBooks } from '../email/prices';
 import { normCode } from '../master/books';
 import { composeDraft } from '../email/compose';
 import { chooseDocuments, deleteDocument, listDocuments, saveDocument, suggestedDocuments } from '../email/documents';
+import { GENERATABLE, generateDocument, generateMissing, isDocKey } from '../email/docgen';
+import { runLearning } from '../kb/learn';
 import { allMaster, saveMaster, bankQr, saveBankQr, MASTER_KEYS, type MasterKey } from '../master/values';
 import { readSuchi, previewSuchi, applySuchi, SUCHI_COLUMNS, suchiRows, type SuchiEntry } from '../master/suchi';
 import { confirmBatch, cancelBatch } from '../uploads/batches';
@@ -448,7 +450,21 @@ Rules:
 		return { success: true };
 	});
 	// ── Standard documents (Settings → Documents) and the documents attached to a reply ──
-	r.get('/api/documents', async (ctx) => listDocuments(ctx.user!.orgId));
+	r.get('/api/documents', async (ctx) => {
+		// the four standard documents are made from Master data the first time (nobody has uploaded a PDF yet)
+		await generateMissing(ctx.user!.orgId).catch((e) => console.error('[documents]', e.message));
+		return listDocuments(ctx.user!.orgId);
+	});
+	/** Make a standard document (or all four) from Master data, in the Gita Press style; replaces its PDF. */
+	r.post('/api/documents/generate', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const keys = ctx.body?.key ? [ctx.body.key] : [...GENERATABLE];
+		if (!keys.every(isDocKey)) throw new HttpError(400, 'Only Payment information, Branch details, Discount structure and Book list can be made from Master data');
+		const made = [];
+		for (const k of keys) made.push(await generateDocument(ctx.user!.orgId, k, ctx.user!.email));
+		await audit(ctx, 'document.generated', 'organisation', ctx.user!.orgId, { keys });
+		return { made };
+	});
 	r.post('/api/documents', async (ctx) => {
 		requireRole(ctx.user, 'manager');
 		const b = ctx.body || {};
@@ -750,7 +766,11 @@ Rules:
 			ai: await countsFor(orgId, 'ai'),
 			not_ai: await countsFor(orgId, 'not_ai'),
 			keep: ['Master data (locations, delivery partners, Kalyan types, bank, discount, freight, book list and links)', 'Stock and tracking uploads', 'Kalyan customers',
-				'Rules, standing answers, templates and signature', 'Settings, users and mailboxes', 'The emails in Gmail itself', 'Audit log'],
+				'Rules, standing answers, templates and signature', 'Settings, users and mailboxes', 'The emails in Gmail itself', 'Audit log',
+				'Skills & Knowledge: every skill and knowledge entry, what was learned from sent replies, and the corrections from Needs review (used when the emails are analysed again)',
+				'Documents for replies'],
+			sentReplies: (await one<any>(`select count(*)::int n from emails where org_id=$1 and direction='outbound' and not is_duplicate`, [orgId]))!.n,
+			claude: aiProvider() !== 'heuristic',
 		};
 	});
 	r.post('/api/system/delete-emails', async (ctx) => {
@@ -770,7 +790,13 @@ Rules:
 			backup = null;
 			if (!b.haveBackup) throw new HttpError(400, `An automatic backup could not be made (${String(e.message).slice(0, 120)}). Make a backup yourself (deploy/windows/backup.ps1 or scripts/backup.sh), then tick "I have a backup" and try again.`);
 		}
-		// 2. delete the chosen emails and their threads (replies, notes, alerts and bulk requests go with the thread)
+		// 2. first learn from the replies Gita Press sent (they go with the emails), so Skills & Knowledge keep what they teach
+		let learned: any = null;
+		if (b.learnFirst && aiProvider() !== 'heuristic') {
+			try { learned = await runLearning(orgId, { trigger: 'restart', days: 3650, by: ctx.user!.email }); }
+			catch (e: any) { if (!b.learnOptional) throw new HttpError(400, `Learning from the sent replies did not finish (${String(e.message).slice(0, 150)}). Nothing was deleted. Try again, or untick "Learn from the sent replies first".`); }
+		}
+		// 3. delete the chosen emails and their threads (replies, notes, alerts and bulk requests go with the thread)
 		const where = kinds.map((k) => KIND_SQL[k]).join(' or ');
 		const counts = await tx(async (c) => {
 			const ids = (await c.query(`select c.id from conversations c where c.org_id=$1 and (${where})`, [orgId])).rows.map((r: any) => r.id);
@@ -779,11 +805,11 @@ Rules:
 			await c.query('delete from conversations where id = any($1::bigint[])', [ids]);
 			return { threads: ids.length, emails: em.rowCount || 0 };
 		});
-		// 3. optionally read the mailboxes again, so the deleted emails come back and are analysed by the AI afresh
+		// 4. optionally read the mailboxes again, so the deleted emails come back and are analysed afresh with the skills and knowledge
 		if (b.readAgain) await q(`update mailboxes set sync_state='{}'::jsonb, last_synced_at=null, last_error=null where org_id=$1`, [orgId]);
-		await audit(ctx, 'emails.deleted', 'organisation', orgId, { which: kinds, ...counts, readAgain: !!b.readAgain, backup });
+		await audit(ctx, 'emails.deleted', 'organisation', orgId, { which: kinds, ...counts, readAgain: !!b.readAgain, backup, learned: learned?.summary });
 		if (b.readAgain && b.sync !== false) deps.kickWorker().catch(() => {});
-		return { success: true, ...counts, backup, readAgain: !!b.readAgain };
+		return { success: true, ...counts, backup, readAgain: !!b.readAgain, learned: learned?.summary || null };
 	});
 }
 

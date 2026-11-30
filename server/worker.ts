@@ -1,4 +1,6 @@
 import { composePending } from './email/compose';
+import { maybeWeeklyLearning } from './kb/learn';
+import { refreshStaleDocs } from './email/docgen';
 import { processBatches } from './uploads/batches';
 import { analyticsTick } from './analytics';
 import { enrichPending, markAllForEnrich } from './email/enrich';
@@ -111,6 +113,9 @@ export async function runTick(opts: { budgetMs?: number; mailboxId?: number; rep
 	log.analysed = analysed;
 	// facts, questions, completeness and criticality for every email that changed
 	log.enriched = await enrichPending(orgId, Math.min(deadline - 10_000, Date.now() + 90_000)).catch((e) => (console.error('[enrich]', e.message), 0));
+	// weekly learning from sent replies (at the chosen day and hour), and the documents made from Master data kept current
+	maybeWeeklyLearning(orgId).catch((e) => console.error('[learn]', e.message));
+	refreshStaleDocs(orgId).catch((e) => console.error('[documents]', e.message));
 	// Claude composes the replies whose facts changed (a few each run)
 	if (Date.now() < deadline - 30_000) log.composed = await composePending(orgId, deadline - 15_000).catch((e) => (console.error('[compose]', e.message), 0));
 	// rules-engine guesses fill gaps only when the rules engine is chosen; the AI sets these itself

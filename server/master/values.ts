@@ -141,6 +141,7 @@ export async function saveMaster(orgId: number, userId: number | null, key: Mast
 	);
 	await q('insert into master_history (org_id, key, value, changed_by) values ($1,$2,$3,$4)', [orgId, key, JSON.stringify(value), userId]);
 	cache.delete(`${orgId}:${key}`);
+	refreshDocsFor(orgId, key);
 	return value;
 }
 
@@ -159,6 +160,12 @@ export async function saveBankQr(orgId: number, fileName: string, type: string, 
 		 on conflict (org_id, key) do update set file_name=excluded.file_name, content_type=excluded.content_type, bytes=excluded.bytes, updated_at=now()`,
 		[orgId, fileName.slice(0, 200), type, Buffer.from(bytes)],
 	);
+	refreshDocsFor(orgId, 'bank_qr');
+}
+
+/** The documents Gita Mail made from this data are made again (in the background; uploaded PDFs are not touched). */
+export function refreshDocsFor(orgId: number, key: string) {
+	import('../email/docgen').then((d) => (d.DOCS_FOR_MASTER[key] ? d.refreshGenerated(orgId, d.DOCS_FOR_MASTER[key]) : 0)).catch((e) => console.error('[documents]', e.message));
 }
 
 // ── The rules themselves ────────────────────────────────────────────────────

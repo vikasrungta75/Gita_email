@@ -1228,4 +1228,31 @@ create table if not exists kb_versions (
   unique (entry_id, version)
 );
 ` },
+{ id: '024_learning_generated_docs', sql: String.raw`
+-- learning from sent replies: the schedule, each run, and changes waiting for approval
+create table if not exists kb_learning (
+  org_id bigint primary key references organisations(id) on delete cascade,
+  enabled boolean not null default true, weekday int not null default 0, hour int not null default 22,
+  auto_apply boolean not null default true, first_days int not null default 180, last_weekly_at timestamptz
+);
+create table if not exists kb_learn_runs (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  trigger text not null, period_from timestamptz, period_to timestamptz,
+  started_at timestamptz not null default now(), finished_at timestamptz, started_by text,
+  status text not null default 'running', replies int, created int, updated int, proposed int, summary text
+);
+create table if not exists kb_proposals (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  run_id bigint references kb_learn_runs(id) on delete set null,
+  entry_id bigint references kb_entries(id) on delete cascade,
+  new_key text, kind text not null, name text not null, category text, applies_when text, groups text[], purposes text[], body text not null, why text,
+  status text not null default 'pending', decided_by text, decided_at timestamptz, created_at timestamptz not null default now()
+);
+create index if not exists kb_proposals_pending on kb_proposals (org_id) where status='pending';
+-- standard documents made by Gita Mail from Master data (made again when the data changes)
+alter table documents add column if not exists generated boolean not null default false;
+alter table documents add column if not exists generated_at timestamptz;
+` },
 ];

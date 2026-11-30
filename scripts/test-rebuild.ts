@@ -806,7 +806,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	const docs = await call('GET', '/api/documents');
 	assert.deepEqual(docs.data.slice(0, 4).map((d: any) => d.name), ['Payment information', 'Branch details', 'Discount structure', 'Book list with prices'], 'the four standard documents');
 	const pay = docs.data.find((d: any) => d.key === 'payment');
-	assert.equal(pay.has_file, false);
+	assert.equal(pay.has_file, true, 'made from Master data the first time'); assert.equal(pay.generated, true);
 	const pdfB64 = Buffer.from('%PDF-1.4\n% payment details\n').toString('base64');
 	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'notes.txt', data: Buffer.from('hello').toString('base64') })).status, 400, 'only PDFs');
 	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'Gita Press payment.pdf', type: 'application/pdf', data: pdfB64 })).status, 200);
@@ -815,6 +815,8 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.equal(extra.status, 200);
 	const conv = (await one<any>(`select d.conversation_id from reply_drafts d join conversations c on c.id=d.conversation_id where d.org_id=$1 and d.status='draft' and d.body not like '%[[provide:%' and cardinality(d.to_addresses) > 0 order by d.id limit 1`, [orgId])).conversation_id;
 	const branchDoc = docs.data.find((d: any) => d.key === 'branches');
+	await call('DELETE', `/api/documents/${branchDoc.id}`);
+	assert.equal((await call('GET', '/api/documents')).data.find((d: any) => d.key === 'branches').has_file, false, 'a deleted PDF is not made again by itself');
 	assert.equal((await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [branchDoc.id] })).status, 400, 'a document without a PDF cannot be attached');
 	const att = await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id, extra.data.id] });
 	assert.equal(att.status, 200); assert.deepEqual(att.data.attachments.map((a: any) => a.name), ['Payment information (bank and UPI)', 'Kalyan subscription form']);
@@ -852,6 +854,29 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	await call('DELETE', `/api/documents/${pay.id}`);
 	const payAfter = (await call('GET', '/api/documents')).data.find((d: any) => d.key === 'payment');
 	assert.equal(payAfter.has_file, false); assert.equal(payAfter.name, 'Payment information (bank and UPI)');
+
+	// the four documents made from Master data in the Gita Press style
+	const made = await call('POST', '/api/documents/generate', {});
+	assert.equal(made.status, 200); assert.equal(made.data.made.length, 4);
+	const all4 = (await call('GET', '/api/documents')).data.filter((d: any) => d.key);
+	assert.ok(all4.every((d: any) => d.has_file && d.generated), 'all four made');
+	const payPdf = await handle(new Request(`http://x/api/documents/${payAfter.id}/file`, { headers: { authorization: `Bearer ${token}` } }));
+	const bytes = Buffer.from(await payPdf.arrayBuffer());
+	assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+	const { makeStandardPdf } = await import('../server/email/docgen');
+	assert.ok((await makeStandardPdf(orgId, 'booklist')).length > 1000);
+	assert.equal((await call('POST', '/api/documents/generate', { key: 'kalyan' })).status, 400, 'only the four');
+	// Master data changes → the made document is made again; an uploaded PDF is never replaced
+	const before = (await one<any>(`select generated_at from documents where org_id=$1 and key='discount'`, [orgId])).generated_at;
+	const { refreshGenerated } = await import('../server/email/docgen');
+	await new Promise((r) => setTimeout(r, 20));
+	await refreshGenerated(orgId, ['discount']);
+	assert.ok((await one<any>(`select generated_at from documents where org_id=$1 and key='discount'`, [orgId])).generated_at > before, 'made again');
+	const disc = all4.find((d: any) => d.key === 'discount');
+	await call('PUT', `/api/documents/${disc.id}`, { fileName: 'our-discount.pdf', data: pdfB64 });
+	assert.equal((await one<any>(`select generated from documents where id=$1`, [disc.id])).generated, false, 'an upload replaces the made one');
+	await refreshGenerated(orgId, ['discount']);
+	assert.equal((await one<any>(`select filename from documents where id=$1`, [disc.id])).filename, 'our-discount.pdf', 'and is not replaced by Master data changes');
 }
 
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
@@ -1007,6 +1032,103 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	}
 }
 
+// ── learning from sent replies: weekly or now; learned entries, proposals, personal details kept out ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const prompts: string[] = [];
+	let lesson: any = null;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const user = String(body.messages?.[0]?.content || '');
+		if (body.tools?.[0]?.name === 'record_lessons') {
+			prompts.push(user);
+			return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_lessons', input: lesson(user) }], usage: {} }), { status: 200 });
+		}
+		if (body.tools) return claudeAnswer({ category: 'retail_order', confidence: 0.9 });
+		return new Response(JSON.stringify({ content: [{ type: 'text', text: (user.split('item and the {{PRICE_TABLE}} line):\n')[1] || 'ok') }], usage: {} }), { status: 200 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await call('GET', '/api/kb');
+		const retail = await q<any>(`select id, mailbox_id from conversations c join lateral (select mailbox_id from emails e where e.conversation_id=c.id limit 1) m on true where c.org_id=$1 and c.primary_group='retail_order' order by id limit 3`, [orgId]);
+		assert.ok(retail.length >= 2, 'retail threads to learn from');
+		let k = 0;
+		for (const c of retail) {
+			k++;
+			await q(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+				values ($1,$2,$3,$4,'outbound','booksales@gitapress.org','Re: books',$5,$5, now() - interval '1 hour', $4, $4, '[]')`,
+				[orgId, c.mailbox_id, c.id, `learn-out-${k}`, `Dear Sir,\n\nThank you. The book is available; the price is in the table. Postage is extra.\n\nRegards,\nGita Press`]);
+		}
+		await q(`update reply_drafts set status='sent', edited=true, generated_body='Old draft text that staff changed', sent_at=now() - interval '1 hour' where conversation_id=$1`, [retail[0].id]);
+		lesson = () => ({
+			observations: 'Good replies confirm availability and give the price table; some forgot to say postage is extra.',
+			skill: { applies_when: 'A reader asks the price or wants to buy a few books', body: '- Confirm availability in words.\n- Give the price table and say postage is extra.\n- Call 9235400244 for help.\n- Write to asha.rb@gmail.com' },
+			knowledge: [{ name: 'Postage is extra on retail orders', category: 'shipping', body: '- Postage is added to the price of the books.' }],
+			proposals: [{ key: 'tone', body: '- Be warm and brief.\n- Thank the reader first.', why: 'Most replies thank the reader first.' }],
+		});
+		const r1 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.equal(r1.status, 200, JSON.stringify(r1.data));
+		assert.ok(r1.data.replies >= 2); assert.ok(r1.data.created >= 2, r1.data.summary); assert.equal(r1.data.proposed, 1);
+		const pr = prompts.find((x) => /New order — retail/.test(x))!;
+		assert.ok(pr, 'Claude read the retail replies');
+		assert.match(pr, /What staff actually sent \(they edited it\)/, 'staff edits of drafts are the clearest lesson');
+		const learned = await one<any>(`select * from kb_entries where org_id=$1 and key='learned:retail_order'`, [orgId]);
+		assert.equal(learned.source, 'learned'); assert.deepEqual(learned.groups, ['retail_order']);
+		assert.match(learned.body, /postage is extra/); assert.ok(!/9235400244|asha\.rb/.test(learned.body), 'personal details are not learned');
+		assert.match((await one<any>('select note from kb_versions where entry_id=$1 order by version desc limit 1', [learned.id])).note, /Learned from \d+ sent replies/);
+		assert.ok(await one<any>(`select 1 as x from kb_entries where org_id=$1 and key like 'learned-k:%' and category='shipping'`, [orgId]), 'learned knowledge');
+		// the learned skill goes to Claude for retail replies only
+		const { knowledgeForPrompt } = await import('../server/kb/context');
+		const { invalidateKb } = await import('../server/kb/kb');
+		invalidateKb(orgId);
+		assert.match(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'retail_order' }), /How Gita Press answers: New order — retail/);
+		assert.ok(!/How Gita Press answers: New order — retail/.test(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'kalyan' })));
+		// changes to pre-filled entries wait for approval
+		const lr = await call('GET', '/api/kb/learning');
+		const prop = lr.data.proposals.find((x: any) => /Thank the reader first/.test(x.body));
+		assert.ok(prop && prop.diff.some((d: any) => d.type === 'add'), 'shown as a diff');
+		assert.equal(lr.data.runs[0].status, 'done'); assert.ok(lr.data.sent.total >= 2);
+		assert.ok(!/Thank the reader first/.test((await one<any>(`select body from kb_entries where org_id=$1 and key='tone'`, [orgId])).body), 'not applied before approval');
+		assert.equal((await call('POST', `/api/kb/proposals/${prop.id}`, { approve: true })).status, 200);
+		assert.match((await one<any>(`select body from kb_entries where org_id=$1 and key='tone'`, [orgId])).body, /Thank the reader first/, 'applied when approved');
+		// a learned entry someone edited is not overwritten: the next lesson is proposed
+		await call('PUT', `/api/kb/${learned.id}`, { body: `${learned.body}\n- Staff addition.` });
+		lesson = () => ({ observations: 'x', skill: { applies_when: 'x', body: '- A newer lesson.' }, knowledge: [], proposals: [] });
+		const r2 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.ok(r2.data.proposed >= 1); assert.match((await one<any>('select body from kb_entries where id=$1', [learned.id])).body, /Staff addition/);
+		// "apply at once" off: learned changes are proposed too
+		await call('PUT', '/api/kb/learning', { autoApply: false });
+		lesson = () => ({ observations: 'x', skill: { applies_when: 'x', body: '- Another lesson.' }, knowledge: [{ name: 'A new fact', category: 'other', body: '- Something new.' }], proposals: [] });
+		const r3 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.equal(r3.data.created, 0); assert.ok(r3.data.proposed >= 2);
+		assert.ok(!(await one<any>(`select 1 as x from kb_entries where org_id=$1 and key='learned-k:a-new-fact'`, [orgId])));
+		// weekly: at the chosen day and hour (India time), once a week
+		const ist = new Date(Date.now() + 5.5 * 3600_000);
+		await call('PUT', '/api/kb/learning', { enabled: true, weekday: ist.getUTCDay(), hour: 0, autoApply: true });
+		await q('update kb_learning set last_weekly_at=null where org_id=$1', [orgId]);
+		const { maybeWeeklyLearning } = await import('../server/kb/learn');
+		const runsBefore = (await one<any>('select count(*)::int n from kb_learn_runs where org_id=$1', [orgId])).n;
+		await maybeWeeklyLearning(orgId);
+		await maybeWeeklyLearning(orgId);
+		const weekly = await q<any>(`select * from kb_learn_runs where org_id=$1 and trigger='weekly'`, [orgId]);
+		assert.equal(weekly.length, 1, 'one weekly run'); assert.equal((await one<any>('select count(*)::int n from kb_learn_runs where org_id=$1', [orgId])).n, runsBefore + 1);
+		assert.ok(new Date(weekly[0].period_to).getTime() - new Date(weekly[0].period_from).getTime() <= 8 * 86400_000, 'over the past week');
+		await call('PUT', '/api/kb/learning', { weekday: (ist.getUTCDay() + 1) % 7 });
+		await q('update kb_learning set last_weekly_at=null where org_id=$1', [orgId]);
+		await maybeWeeklyLearning(orgId);
+		assert.equal((await q<any>(`select 1 from kb_learn_runs where org_id=$1 and trigger='weekly'`, [orgId])).length, 1, 'not on another day');
+		assert.equal((await call('PUT', '/api/kb/learning', { enabled: false })).data.enabled, false);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
 // ── Delete emails: AI-analysed, not AI-analysed, or both; nothing else is touched ──
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);
@@ -1036,6 +1158,45 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.ok((await one<any>('select count(*)::int n from standing_answers where org_id=$1', [orgId])).n >= 1, 'standing answers kept');
 	assert.ok((await one<any>('select count(*)::int n from mailboxes where org_id=$1', [orgId])).n >= 1, 'mailboxes kept');
 	assert.equal((await call('GET', '/api/system/reset')).status, 404, 'delete everything is gone');
+}
+
+// ── Start again: learn from the sent replies first, delete every email, keep Skills & Knowledge ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		if (body.tools?.[0]?.name === 'record_lessons') return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_lessons', input: { observations: 'x', skill: { applies_when: 'Kalyan', body: '- RESTART-LESSON: give the dispatch date.' }, knowledge: [], proposals: [] } }], usage: {} }), { status: 200 });
+		return claudeAnswer({ category: 'kalyan', confidence: 0.9 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		const a = await send('restart1@example.com', 'Hari', 'Kalyan issue', 'My Kalyan issue has not come.');
+		const b2 = await send('restart2@example.com', 'Gopi', 'Kalyan renewal', 'When does my Kalyan end?');
+		await analysePending(orgId, 10);
+		await enrichPending(orgId, Date.now() + 60_000);
+		const mb = (await one<any>('select mailbox_id from emails where conversation_id=$1 limit 1', [a.id])).mailbox_id;
+		for (const [i, c] of [a, b2].entries()) await q(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+			values ($1,$2,$3,$4,'outbound','kalyan@gitapress.org','Re',$5,$5, now(), $4, $4, '[]')`, [orgId, mb, c.id, `restart-out-${i}`, 'The November issue was sent on 5 November by ordinary post.']);
+		const kbBefore = (await one<any>('select count(*)::int n from kb_entries where org_id=$1', [orgId])).n;
+		const corrBefore = (await one<any>('select count(*)::int n from classification_corrections where org_id=$1', [orgId])).n;
+		const pre = await call('GET', '/api/system/delete-emails');
+		assert.ok(pre.data.keep.some((x: string) => /Skills & Knowledge/.test(x)), 'the page says Skills & Knowledge are kept'); assert.equal(pre.data.claude, true);
+		const r = await call('POST', '/api/system/delete-emails', { which: 'both', confirm: 'DELETE', haveBackup: true, learnFirst: true, readAgain: true, sync: false });
+		assert.equal(r.status, 200, JSON.stringify(r.data)); assert.match(r.data.learned, /sent replies read/);
+		assert.equal((await one<any>('select count(*)::int n from emails where org_id=$1', [orgId])).n, 0, 'every email deleted');
+		assert.ok((await one<any>('select count(*)::int n from kb_entries where org_id=$1', [orgId])).n >= kbBefore, 'skills and knowledge kept');
+		assert.match((await one<any>(`select body from kb_entries where org_id=$1 and key='learned:kalyan'`, [orgId])).body, /RESTART-LESSON/, 'and what the deleted replies taught is in them');
+		assert.equal((await one<any>('select count(*)::int n from classification_corrections where org_id=$1', [orgId])).n, corrBefore, 'corrections kept');
+		assert.ok((await one<any>(`select count(*)::int n from documents where org_id=$1`, [orgId])).n >= 4, 'documents kept');
+		assert.equal((await one<any>("select count(*)::int n from mailboxes where org_id=$1 and sync_state <> '{}'::jsonb", [orgId])).n, 0, 'mailboxes read again');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+	}
 }
 
 console.log('All rebuild tests passed');

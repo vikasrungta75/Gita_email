@@ -158,23 +158,27 @@ export function DeleteEmailsCard() {
 	const [open, setOpen] = useState(false);
 	const [which, setWhich] = useState<'ai' | 'not_ai' | 'both'>('not_ai');
 	const [readAgain, setReadAgain] = useState(false);
+	const [learnFirst, setLearnFirst] = useState(true);
 	const [typed, setTyped] = useState('');
 	const [haveBackup, setHaveBackup] = useState(false);
 	const pre = useQuery({ queryKey: ['delete-emails-preview'], queryFn: () => api('/system/delete-emails'), enabled: open });
 	const go = useMutation({
-		mutationFn: () => api('/system/delete-emails', { body: { which, confirm: typed, haveBackup, readAgain } }),
-		onSuccess: (r: any) => { setOpen(false); setTyped(''); qc.invalidateQueries(); toast(`${num(r.emails)} emails in ${num(r.threads)} threads deleted${r.backup ? `; backup saved at ${r.backup}` : ''}${r.readAgain ? '. The mailboxes are being read again.' : ''}`); },
+		mutationFn: () => api('/system/delete-emails', { body: { which, confirm: typed, haveBackup, readAgain, learnFirst: learnFirst && pre.data?.claude } }),
+		onSuccess: (r: any) => { setOpen(false); setTyped(''); qc.invalidateQueries(); toast(`${r.learned ? `Learned first: ${r.learned}. ` : ''}${num(r.emails)} emails in ${num(r.threads)} threads deleted${r.backup ? `; backup saved at ${r.backup}` : ''}${r.readAgain ? '. The mailboxes are being read again and the emails will be analysed with the skills and knowledge.' : ''}`); },
 		onError: (e: any) => toast(e.message, 'error'),
 	});
 	const sum = (k: string) => (k === 'both' ? ['ai', 'not_ai'] : [k]).reduce((a, x) => ({ threads: a.threads + (pre.data?.[x]?.threads || 0), emails: a.emails + (pre.data?.[x]?.emails || 0), replies: a.replies + (pre.data?.[x]?.replies || 0), bulk: a.bulk + (pre.data?.[x]?.bulk || 0) }), { threads: 0, emails: 0, replies: 0, bulk: 0 });
 	const chosen = sum(which);
 	return (
 		<Card title="Delete emails" accent={COLORS.red}
-			sub="Deletes emails from Gita Mail only (they stay in Gmail): the ones the AI analysed, the ones it did not, or both. Nothing else is deleted: master data, stock, tracking, customers, settings and mailboxes are kept. A backup is taken first.">
-			<button className="btn" style={{ color: 'var(--red)' }} onClick={() => setOpen(true)}><MdDeleteForever /> Delete emails…</button>
+			sub="Deletes emails from Gita Mail only (they stay in Gmail): the ones the AI analysed, the ones it did not, or both. Skills & Knowledge are kept, so the emails can be analysed again with everything learned. Nothing else is deleted: master data, stock, tracking, customers, settings and mailboxes are kept. A backup is taken first.">
+			<div className="row gap-8 wrap">
+				<button className="btn" style={{ color: 'var(--red)' }} onClick={() => setOpen(true)}><MdDeleteForever /> Delete emails…</button>
+				<button className="btn" onClick={() => { setWhich('both'); setReadAgain(true); setLearnFirst(true); setOpen(true); }} title="Learn from the sent replies, delete every email, then read the mailboxes again so all emails are analysed afresh with the skills and knowledge">Start again with Skills & Knowledge…</button>
+			</div>
 			{open && (
 				<Modal title="Delete emails" onClose={() => setOpen(false)}
-					footer={<><button className="btn" onClick={() => setOpen(false)}>Cancel</button><button className="btn primary" style={{ background: 'var(--red)' }} disabled={typed !== 'DELETE' || go.isPending || !chosen.threads} onClick={() => go.mutate()}>{go.isPending ? 'Backing up and deleting…' : `Delete ${num(chosen.emails)} emails`}</button></>}>
+					footer={<><button className="btn" onClick={() => setOpen(false)}>Cancel</button><button className="btn primary" style={{ background: 'var(--red)' }} disabled={typed !== 'DELETE' || go.isPending || !chosen.threads} onClick={() => go.mutate()}>{go.isPending ? (learnFirst && pre.data?.claude ? 'Learning, backing up and deleting…' : 'Backing up and deleting…') : `Delete ${num(chosen.emails)} emails`}</button></>}>
 					{!pre.data ? <Loader /> : <>
 						<div className="col gap-8">
 							{WHICH.map((w) => {
@@ -188,7 +192,8 @@ export function DeleteEmailsCard() {
 							})}
 						</div>
 						<div className="small mt-16"><b>Kept:</b> {pre.data.keep.join(' · ')}</div>
-						<label className="small row gap-4 mt-16"><input type="checkbox" checked={readAgain} onChange={(e) => setReadAgain(e.target.checked)} /> Read the mailboxes again afterwards, so the deleted emails come back from Gmail and are analysed by the AI afresh</label>
+						<label className="small row gap-4 mt-16" title={pre.data.claude ? '' : 'Needs Claude (Settings → AI)'}><input type="checkbox" disabled={!pre.data.claude} checked={learnFirst && pre.data.claude} onChange={(e) => setLearnFirst(e.target.checked)} /> First learn from the {num(pre.data.sentReplies)} replies Gita Press sent, so Skills & Knowledge keep what they teach (takes a few minutes){!pre.data.claude ? ' — needs Claude' : ''}</label>
+						<label className="small row gap-4 mt-8"><input type="checkbox" checked={readAgain} onChange={(e) => setReadAgain(e.target.checked)} /> Read the mailboxes again afterwards, so the deleted emails come back from Gmail and are analysed afresh with the skills and knowledge</label>
 						<label className="small row gap-4 mt-8"><input type="checkbox" checked={haveBackup} onChange={(e) => setHaveBackup(e.target.checked)} /> I have a backup (only needed if the automatic backup cannot be made)</label>
 						<div className="field mt-8"><label>Type DELETE to confirm</label><input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} /></div>
 					</>}
