@@ -14,6 +14,7 @@ import Processing from './Processing';
 import Audit from './Audit';
 import AiSettings from './AiSettings';
 import Documents from './Documents';
+import SkillsKnowledge from './SkillsKnowledge';
 import { COLORS, ago } from '../../lib/format';
 
 const Status = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string }) => (
@@ -74,6 +75,7 @@ const TABS: { v: string; l: string; min: Role }[] = [
 	{ v: 'replies', l: 'Reply drafts and signature', min: 'manager' },
 	{ v: 'documents', l: 'Documents', min: 'analyst' },
 	{ v: 'ai', l: 'AI', min: 'admin' },
+	{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst' },
 	{ v: 'emails', l: 'Emails', min: 'analyst' },
 	{ v: 'questions', l: 'Pending questions', min: 'analyst' },
 	{ v: 'reasons', l: 'Reasons for contacting', min: 'manager' },
@@ -113,6 +115,7 @@ export default function Settings() {
 				{tab === 'replies' && <OrgSettings part="replies" />}
 				{tab === 'documents' && <Documents />}
 				{tab === 'ai' && <AiSettings />}
+				{tab === 'kb' && <SkillsKnowledge />}
 				{tab === 'emails' && <EmailRules />}
 				{tab === 'questions' && <PendingQuestions />}
 				{tab === 'autosend' && <AutoSend />}

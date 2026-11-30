@@ -12,7 +12,7 @@ import { one, q } from '../db';
 import { getOrg } from '../settings';
 import { aiPaused, aiProvider, askLLM, aiModel } from '../ai/llm';
 import { OK_MARK, placeholders } from '../drafts';
-import { knowledgeForPrompt } from '../kb/context';
+import { activeSkill } from '../kb/context';
 import { conversationTable, tableText, PRICE_TOKEN } from './prices';
 import { FREE_BOOKS_EN, FREE_BOOKS_HI, QUOTATION_WORDS, REPLY_RULES, STOCK_COUNT } from './replyRules';
 
@@ -65,11 +65,11 @@ export async function composeDraft(conversationId: number, opts: { instructions?
 	const freeBooks = d.primary_group === 'retail_order' && (d.sub_tags || []).includes('free_books');
 	const emails = await q<any>(`select from_name, from_address, sent_at, subject, body_clean, body_text from emails where conversation_id=$1 and direction='inbound' and not is_duplicate order by sent_at desc limit 3`, [conversationId]);
 	const pt = facts.includes(PRICE_TOKEN) ? await conversationTable(conversationId) : null;
-	const knowledge = await knowledgeForPrompt(d.corg, { purpose: 'compose', group: d.primary_group, subTags: d.sub_tags, text: emails.map((e) => e.body_clean || e.body_text || '').join('\n').slice(0, 4000) });
+	// the reply rules as edited in Settings → Skills & Knowledge (the fixed rules are still checked below)
+	const rules = (await activeSkill(d.corg, 'reply_rules')) || REPLY_RULES;
 	const system = `You write email replies for ${org.name} (Gita Press, Gorakhpur), the not-for-profit publisher of Hindu religious books and Kalyan magazine. Readers are devotees and booksellers; write with warmth and respect, simply and briefly.
 You are given the reader's email and a reply that Gita Mail has built from Gita Press records. Turn it into a finished, natural email: answer everything the reader asked, in a sensible order, without repeating yourself.
-${REPLY_RULES}
-${knowledge ? `\nSkills and knowledge from Gita Press (follow them; they never override the rules above):\n${knowledge}\n` : ''}
+${rules}
 Return only the email text: no preamble, no quotation marks around it, no markdown.`;
 	const prompt = [
 		`Subject: ${d.csubject || d.subject || ''}`,
@@ -83,7 +83,7 @@ Return only the email text: no preamble, no quotation marks around it, no markdo
 	let out = '';
 	for (let attempt = 0; attempt < 2; attempt++) {
 		const p = attempt === 0 ? prompt : `${prompt}\n\nYour previous reply could not be used because: ${problems.join('; ')}. Write it again, fixing these.`;
-		out = ((await askLLM(d.corg, system, p, { kind: 'draft', maxTokens: 3000, purpose: 'compose' })) || '').trim().replace(/^```[a-z]*\n?|```$/g, '').trim();
+		out = ((await askLLM(d.corg, system, p, { kind: 'draft', maxTokens: 3000, purpose: 'compose', kb: { purpose: 'compose', group: d.primary_group, subTags: d.sub_tags } })) || '').trim().replace(/^```[a-z]*\n?|```$/g, '').trim();
 		problems = checkComposed(facts, out, { hindi, freeBooks });
 		if (!problems.length) break;
 	}

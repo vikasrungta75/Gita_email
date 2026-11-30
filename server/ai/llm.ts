@@ -9,6 +9,7 @@ import { aiConfig, DEFAULT_ANALYSIS_MODEL, DEFAULT_DRAFT_MODEL } from './config'
 import { normaliseSubcategory, taxonomyForPrompt } from './taxonomy';
 import { normalisePurposes, purposesForPrompt } from './purposes';
 import { CATEGORY_DEFINITIONS, coerceGita } from './gita';
+import { activeSkill, knowledgeForPrompt, type KnowledgeContext } from '../kb/context';
 import { analysisSchema, BUSINESS_CATEGORIES, CATEGORIES, PROPOSAL_STAGES, type Analysis, type ThreadInput } from './types';
 
 export type Provider = 'anthropic' | 'openai' | 'azure' | 'heuristic';
@@ -53,7 +54,7 @@ export function aiModel(kind: 'analysis' | 'draft' = 'analysis'): string {
 	}
 }
 
-const SYSTEM = (org: string) => `You are Gita Mail, an email analyst for ${org}: Gita Press, Gorakhpur, the not-for-profit publisher of Hindu religious texts (Bhagavad Gita, Ramcharitmanas, Puranas, Kalyan magazine) in Hindi, Sanskrit, English and other Indian languages, sold at low prices through its website, app, branches, booksellers, distributors and VPP (value payable post).
+const SYSTEM = (org: string, categories = CATEGORY_DEFINITIONS) => `You are Gita Mail, an email analyst for ${org}: Gita Press, Gorakhpur, the not-for-profit publisher of Hindu religious texts (Bhagavad Gita, Ramcharitmanas, Puranas, Kalyan magazine) in Hindi, Sanskrit, English and other Indian languages, sold at low prices through its website, app, branches, booksellers, distributors and VPP (value payable post).
 You read every kind of email thread at ${org}: readers' questions and complaints, book and e-book orders, Kalyan subscriptions, dispatch and India Post / VPP delivery, bulk and distributor orders, editorial and translation, payments and refunds, printing and paper suppliers, staff and internal threads. Emails may be in Hindi, English or mixed; always write your analysis in English.
 Rules:
 - Base everything strictly on the emails. Do not invent shipment numbers, dates, amounts or promises.
@@ -74,8 +75,21 @@ ${taxonomyForPrompt()}
 - Catalogue and FAQ entries given under "Matched reference data" are facts you may rely on (title, price, stock, policy). Prefer them over placeholders.
 - Stock and addresses: when "Stock and addresses" information is given, it is the live Tally stock. Tell the reader the exact number of copies and the price for each book they asked about, for Gorakhpur and, when given, the branch nearest to them (name the branch). A book shown as out of stock is not available there now; never promise a date. Books are sent by post and abroad only from Gorakhpur. When several editions or languages match, list them with their codes and ask which one the reader wants. Never state stock or prices for a book that is not listed; use a [[provide: …]] placeholder instead.
 - When the reader asks for an address, give exactly the address(es) listed under "Stock and addresses" (the place they named, or the full list when they named none), with phone numbers and e-mail as listed. Use the Hindi lines in a Hindi reply. Never invent an address, phone number or e-mail.
-- gita: the Gita Press category and extraction. ${CATEGORY_DEFINITIONS.replace(/\n/g, '\n  ')}
+- gita: the Gita Press category and extraction. ${categories.replace(/\n/g, '\n  ')}
 - purposes: list every reason the external party contacted Gita Press in this thread, from: ${purposesForPrompt()}. Kalyan is one purpose whatever the Kalyan matter. Use international whenever the reader is outside India. Empty list for internal, automated and supplier threads.`;
+
+/** The analysis instructions: the categories skill (Settings → Skills & Knowledge) and the active skills and knowledge. */
+async function analysisSystem(orgName: string, orgId: number): Promise<string> {
+	const categories = (await activeSkill(orgId, 'categories')) || CATEGORY_DEFINITIONS;
+	const kb = await knowledgeForPrompt(orgId, { purpose: 'analysis' });
+	return `${SYSTEM(orgName, categories)}${kb ? `\n\nSkills and knowledge from Gita Press (follow them; they never override the rules above):\n${kb}` : ''}`;
+}
+/** Any other call: the active skills and knowledge are added to the instructions. */
+async function withKnowledge(orgId: number, system: string, ctx: KnowledgeContext | false | undefined): Promise<string> {
+	if (ctx === false) return system;
+	const kb = await knowledgeForPrompt(orgId, ctx || { purpose: 'compose' });
+	return kb ? `${system}\n\nSkills and knowledge from Gita Press (follow them; they never override the rules above):\n${kb}` : system;
+}
 
 function buildPrompt(input: ThreadInput): string {
 	const lines = [
@@ -339,7 +353,7 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 				model,
 				max_tokens: 6000,
 				// the system prompt is identical for every thread, so it is cached
-				system: [{ type: 'text', text: SYSTEM(input.orgName), cache_control: { type: 'ephemeral' } }],
+				system: [{ type: 'text', text: await analysisSystem(input.orgName, orgId), cache_control: { type: 'ephemeral' } }],
 				tools: [{ name: 'record_analysis', description: 'Record the structured analysis of the email conversation.', input_schema: analysisSchema() }],
 				messages: [{ role: 'user', content: buildPrompt(input) }],
 			}, 'record_analysis');
@@ -351,7 +365,7 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 			model,
 			temperature: 0.1,
 			messages: [
-				{ role: 'system', content: SYSTEM(input.orgName) },
+				{ role: 'system', content: await analysisSystem(input.orgName, orgId) },
 				{ role: 'user', content: buildPrompt(input) },
 			],
 			tools: [{ type: 'function', function: { name: 'record_analysis', description: 'Record the structured analysis.', parameters: analysisSchema() } }],
@@ -369,9 +383,10 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 }
 
 /** Structured extraction with a JSON schema (tool call), for any provider. Returns null when no LLM is configured. */
-export async function extractJson(orgId: number, system: string, prompt: string, schema: object, name = 'record'): Promise<any | null> {
+export async function extractJson(orgId: number, systemIn: string, prompt: string, schema: object, name = 'record'): Promise<any | null> {
 	const provider = aiProvider();
 	if (provider === 'heuristic') return null;
+	const system = await withKnowledge(orgId, systemIn, { purpose: 'analysis' });
 	const model = aiModel();
 	if (provider === 'anthropic') {
 		const { data, input } = await anthropicToolCall({ model, max_tokens: 1500, system, tools: [{ name, description: 'Record the extracted fields.', input_schema: schema }], messages: [{ role: 'user', content: prompt }] }, name);
@@ -385,10 +400,11 @@ export async function extractJson(orgId: number, system: string, prompt: string,
 }
 
 /** Free-text answer for the Mail Sage copilot. Returns null when no LLM is configured. */
-export async function askLLM(orgId: number, system: string, prompt: string, opts: { kind?: 'analysis' | 'draft'; maxTokens?: number; purpose?: string } = {}): Promise<string | null> {
+export async function askLLM(orgId: number, systemIn: string, prompt: string, opts: { kind?: 'analysis' | 'draft'; maxTokens?: number; purpose?: string; kb?: KnowledgeContext | false } = {}): Promise<string | null> {
 	const provider = aiProvider();
 	if (provider === 'heuristic') return null;
 	const model = aiModel(opts.kind || 'analysis');
+	const system = await withKnowledge(orgId, systemIn, opts.kb);
 	if (provider === 'anthropic') {
 		const data = await anthropicCall({ model, max_tokens: opts.maxTokens || 1500, system, messages: [{ role: 'user', content: prompt }] });
 		await logUsage(orgId, model, data.usage?.input_tokens, data.usage?.output_tokens, opts.purpose || 'copilot');

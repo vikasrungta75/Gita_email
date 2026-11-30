@@ -910,6 +910,103 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	}
 }
 
+// ── Settings → Skills & Knowledge: pre-filled, on/off, versions, restore, Enhance with Claude; every call uses them ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const calls: { system: string; user: string; tools: boolean }[] = [];
+	let enhanceText = '';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		calls.push({ system, user, tools: !!body.tools });
+		if (body.tools) return claudeAnswer({ category: /Kalyan/i.test(user.slice(user.indexOf('Messages (oldest first)'))) ? 'kalyan' : 'retail_order', confidence: 0.9 });
+		if (/You improve the/.test(system)) return new Response(JSON.stringify({ content: [{ type: 'text', text: enhanceText }], usage: {} }), { status: 200 });
+		const facts = user.split('item and the {{PRICE_TABLE}} line):\n')[1] || 'ok';
+		return new Response(JSON.stringify({ content: [{ type: 'text', text: facts }], usage: {} }), { status: 200 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		const kb = await call('GET', '/api/kb');
+		assert.equal(kb.status, 200);
+		const by = (k: string) => kb.data.entries.find((e: any) => e.key === k);
+		assert.match(by('categories').body, /There must be an explicit request to purchase books in bulk/, 'pre-filled from the rules in the code');
+		assert.match(by('reply_rules').body, /Never use the words "quotation"/);
+		for (const k of ['tone', 'order_issues', 'kalyan_replies', 'free_books', 'bulk', 'policy_prices', 'branches', 'payment', 'freight', 'discount', 'kalyan_prices', 'links', 'corrections']) assert.ok(by(k), `pre-filled: ${k}`);
+		assert.match(by('payment').body, /305201010035092/, 'payment details linked to Master data'); assert.equal(by('payment').live, 'bank');
+		assert.match(by('branches').body, /Gorakhpur \(head office\)/);
+		assert.equal((await call('PUT', `/api/kb/${by('payment').id}`, { body: 'changed' })).status, 400, 'linked entries are read-only');
+
+		// edit the categories skill: a new version, and Claude reads it
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const e1 = await call('PUT', `/api/kb/${by('categories').id}`, { body: `${by('categories').body}\n- TESTRULE: a printing-press job enquiry is vendor.`, note: 'Added printing presses' });
+		assert.equal(e1.status, 200); assert.equal(e1.data.version, 2);
+		const kc = await send('kb.kalyan@example.com', 'Shyam', 'Kalyan renewal', 'Please tell me when my Kalyan subscription ends.');
+		calls.length = 0;
+		await analysePending(orgId, 10);
+		const an = calls.find((c) => c.tools)!;
+		assert.match(an.system, /TESTRULE: a printing-press job enquiry is vendor/, 'the edited skill is used');
+		assert.match(an.system, /Skills and knowledge from Gita Press/); assert.match(an.system, /Kalyan facts/, 'knowledge for reading emails');
+		assert.ok(!/Branch addresses/.test(an.system), 'knowledge for replies only is not sent with the analysis');
+		// versions and restore
+		const vs = await call('GET', `/api/kb/${by('categories').id}/versions`);
+		assert.equal(vs.data.length, 2); assert.equal(vs.data[0].note, 'Added printing presses'); assert.ok(vs.data[0].changed_by, 'who changed it');
+		const rs = await call('POST', `/api/kb/${by('categories').id}/restore`, { version: 1 });
+		assert.equal(rs.data.version, 3);
+		assert.ok(!/TESTRULE/.test((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'categories').body), 'restored');
+
+		// compose: the skills for that tab are sent; a skill switched off is not; knowledge for one tab only goes with that tab
+		const extra = await call('POST', '/api/kb', { kind: 'knowledge', category: 'kalyan', name: 'Kalyan office hours', body: 'KALYAN-HOURS: the Kalyan office answers the phone from 10 to 5.', groups: ['kalyan'], purposes: ['compose'] });
+		assert.equal(extra.status, 200);
+		await call('PUT', `/api/kb/${by('tone').id}`, { active: false });
+		await enrichPending(orgId, Date.now() + 60_000);
+		calls.length = 0;
+		await (await import('../server/email/compose')).composeDraft(kc.id);
+		const cp = calls.find((c) => !c.tools)!;
+		assert.ok(cp, 'Claude was asked to compose');
+		assert.match(cp.system, /KALYAN-HOURS/, 'knowledge for the Kalyan tab'); assert.match(cp.system, /Answering Kalyan enquiries/);
+		assert.ok(!/Answering order problems/.test(cp.system), 'skills for other tabs are not sent');
+		assert.ok(!/Tone and greeting/.test(cp.system), 'a skill switched off is not sent');
+		assert.match(cp.system, /Branch addresses/); assert.match(cp.system, /305201010035092/, 'live knowledge is current');
+		await call('PUT', `/api/kb/${by('tone').id}`, { active: true });
+		// any other Claude call (here: Mail Sage) gets them too
+		calls.length = 0;
+		const { askLLM } = await import('../server/ai/llm');
+		await askLLM(orgId, 'You answer questions about the email.', 'How many emails today?');
+		assert.match(calls[0].system, /Skills and knowledge from Gita Press/);
+
+		// Enhance with Claude: a proposal as a diff; nothing changes until approved
+		enhanceText = `${by('free_books').body}\n- Suggest the nearest branch, where the books can be bought.`;
+		const en = await call('POST', `/api/kb/${by('free_books').id}/enhance`, { request: 'Mention branches' });
+		assert.equal(en.status, 200, JSON.stringify(en.data));
+		assert.ok(en.data.diff.some((d: any) => d.type === 'add' && /nearest branch/.test(d.text)), 'the change is shown as added lines');
+		assert.deepEqual(en.data.warnings, [], 'every figure and quoted sentence kept');
+		assert.ok(!/nearest branch/.test((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'free_books').body), 'not applied before approval');
+		await call('PUT', `/api/kb/${by('free_books').id}`, { body: en.data.after, note: 'Enhanced with Claude: Mention branches' });
+		assert.match((await call('GET', '/api/kb')).data.entries.find((e: any) => e.key === 'free_books').body, /nearest branch/, 'applied once approved');
+		enhanceText = 'Books are free.';
+		const bad = await call('POST', `/api/kb/${by('free_books').id}/enhance`, {});
+		assert.ok(bad.data.warnings.length > 0, 'a proposal that drops the exact wording is flagged');
+		// corrections switched off: no examples in the analysis
+		await call('PUT', `/api/kb/${by('corrections').id}`, { active: false });
+		await q("update conversations set analysis_version=0, ai_retry_at=null where id=$1", [kc.id]);
+		calls.length = 0;
+		await analysePending(orgId, 10);
+		assert.ok(calls.filter((c) => c.tools).every((c) => !/Corrections made by Gita Press staff/.test(c.user)));
+		await call('PUT', `/api/kb/${by('corrections').id}`, { active: true });
+		assert.equal((await call('DELETE', `/api/kb/${by('tone').id}`)).status, 400, 'pre-filled entries are switched off, not deleted');
+		assert.equal((await call('DELETE', `/api/kb/${extra.data.id}`)).status, 200);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
 // ── Delete emails: AI-analysed, not AI-analysed, or both; nothing else is touched ──
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);

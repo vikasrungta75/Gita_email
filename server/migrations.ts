@@ -1200,4 +1200,32 @@ create table if not exists documents (
 );
 create unique index if not exists documents_org_key on documents (org_id, key) where key is not null;
 ` },
+{ id: '023_skills_knowledge', sql: String.raw`
+-- Settings → Skills & Knowledge: instruction sets and facts given to Claude, with versions
+create table if not exists kb_entries (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  key text,
+  kind text not null check (kind in ('skill','knowledge')),
+  category text,
+  name text not null,
+  applies_when text,
+  groups text[] not null default '{}',
+  purposes text[] not null default '{compose}',
+  body text,
+  live text,
+  active boolean not null default true,
+  source text not null default 'user',
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(), updated_by text
+);
+create unique index if not exists kb_entries_org_key on kb_entries (org_id, key) where key is not null;
+create table if not exists kb_versions (
+  id bigserial primary key,
+  entry_id bigint not null references kb_entries(id) on delete cascade,
+  version int not null,
+  name text, applies_when text, groups text[], purposes text[], body text, active boolean,
+  changed_by text, changed_at timestamptz not null default now(), note text,
+  unique (entry_id, version)
+);
+` },
 ];

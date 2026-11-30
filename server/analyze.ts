@@ -13,6 +13,7 @@ import { NO_PURPOSE_GROUPS, guessPurposes, normalisePurposes, purposesFromSubgro
 import type { ThreadInput } from './ai/types';
 import { ANALYSIS_VERSION, correctionExamples } from './ai/gita';
 import { attachableNames } from './email/documents';
+import { liveOn } from './kb/context';
 import { getOrg } from './settings';
 import { score, healthScore, healthStatus } from './scoring';
 import { redactPII, snippet } from './text';
@@ -122,7 +123,7 @@ export async function analyseConversation(conversationId: number): Promise<numbe
 		replyKnowledge: org.settings.replyKnowledge || '',
 		replySignature: org.settings.replySignature || '',
 		customerProfile: customerRow ? profileForPrompt(customerRow) : '',
-		examples: await correctionExamples(conv.org_id),
+		examples: (await liveOn(conv.org_id, 'corrections')) ? await correctionExamples(conv.org_id) : '',
 		documents: await attachableNames(conv.org_id),
 		messages: emails.map((e, idx) => {
 			const body = (e.body_clean || e.body_text || '').slice(0, 3000);
