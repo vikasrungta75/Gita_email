@@ -1275,4 +1275,22 @@ create table if not exists intl_postage (
   primary key (org_id, service, country)
 );
 ` },
+{ id: '026_size_weights', sql: String.raw`
+-- what a book of each Suchi size weighs: a range, and where in it a book falls by its pages (for postage abroad)
+create table if not exists size_weights (
+  org_id bigint not null references organisations(id) on delete cascade,
+  size text not null, size_hi text, from_g int not null, to_g int not null,
+  pages_lo int, pages_hi int, sort int not null default 0,
+  updated_at timestamptz not null default now(), updated_by bigint,
+  primary key (org_id, size)
+);
+` },
+{ id: '027_asin_codes', sql: String.raw`
+-- Amazon ASINs → Gita Press codes (from the Amazon master playbook and the book links), to read ASINs in email
+create table if not exists asin_codes (
+  org_id bigint not null references organisations(id) on delete cascade,
+  asin text not null, code text not null, sku text, source text not null default 'amazon master',
+  primary key (org_id, asin)
+);
+` },
 ];

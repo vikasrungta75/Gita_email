@@ -9,6 +9,7 @@
  * They are kept in Settings → Documents like an uploaded PDF. A document made here is made again by itself when its
  * Master data changes (and every week); an uploaded PDF is never replaced unless someone chooses "Make from Master data".
  */
+import { sizeWeights } from '../master/sizeWeights';
 import fs from 'node:fs';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
@@ -193,6 +194,15 @@ export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffe
 			p.table([{ h: 'Country / देश', w: 34 }, { h: 'First 250 g', w: 16, right: true }, { h: 'Each further 250 g', w: 18, right: true }, { h: '1 kg incl. GST', w: 16, right: true }, { h: '5 kg incl. GST', w: 16, right: true }],
 				tariff.map((x) => [x.country, inr(x.f), inr(x.a), inr(w(1000, x)), inr(w(5000, x))]), { size: 8.5 });
 			p.para('Rates for every other country are worked out the same way; please write to us with your country and the books you need. Rates before GST unless stated.', { size: 8.5, color: GREY });
+			// what a book of each size weighs, so a reader can work out the parcel
+			const sizes = (await sizeWeights(orgId)).filter((x) => x.from_g && x.to_g);
+			if (sizes.length) {
+				const g = (n: number) => (n >= 1000 ? `${(n / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : `${n} g`);
+				p.heading('पुस्तकों का अनुमानित भार', 'Approximate weight of a book, by size');
+				p.table([{ h: 'Size / आकार', w: 40 }, { h: 'Weight of one book / एक पुस्तक का भार', w: 60 }],
+					sizes.map((x) => [`${x.size}${x.size_hi ? ` / ${x.size_hi}` : ''}`, x.from_g === x.to_g ? `about ${g(x.from_g)}` : `${g(x.from_g)} – ${g(x.to_g)} (more pages, heavier)`]), { size: 8.5 });
+				p.para('The postage in our reply is worked out from these weights and confirmed when the parcel is weighed at dispatch. / डाक व्यय भेजते समय पार्सल तौलकर पक्का किया जाता है।', { size: 8.5, color: GREY });
+			}
 		} else if (fr.international) { p.heading('विदेश भेजने का खर्च', 'Shipping abroad'); p.para(fr.international); }
 		p.para('Prices are as in the Gita Press book list. Discount and postage are worked out on the value of the books. / मूल्य गीताप्रेस पुस्तक सूची के अनुसार हैं।', { size: 8.5, color: GREY });
 	}
@@ -241,7 +251,7 @@ export async function refreshGenerated(orgId: number, keys: DocKey[] = [...GENER
 }
 
 /** Which documents a Master data key feeds. */
-export const DOCS_FOR_MASTER: Record<string, DocKey[]> = { bank: ['payment'], bank_qr: ['payment'], discount: ['discount'], freight: ['discount'], branches: ['branches'], books: ['booklist'], sets: ['booklist'], tariff: ['discount'] };
+export const DOCS_FOR_MASTER: Record<string, DocKey[]> = { bank: ['payment'], bank_qr: ['payment'], discount: ['discount'], freight: ['discount'], branches: ['branches'], books: ['booklist'], sets: ['booklist'], tariff: ['discount'], sizes: ['discount'] };
 
 /** On first use, make the documents that have no PDF yet (nobody has uploaded one). */
 export async function generateMissing(orgId: number) {

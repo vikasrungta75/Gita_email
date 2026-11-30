@@ -512,15 +512,22 @@ Rules:
 		const c = await one<any>('select id from conversations where id=$1 and org_id=$2', [id, ctx.user!.orgId]);
 		if (!c) throw new HttpError(404, 'Email not found');
 		const b = ctx.body || {};
+		// abroad: the parcel weight staff weighed (grams) replaces the estimate from the book weights and sizes; null clears it
+		if ('parcelGrams' in b) {
+			const g = b.parcelGrams === null || b.parcelGrams === '' ? null : Math.round(Number(b.parcelGrams));
+			if (g !== null && !(g > 0 && g <= 200000)) throw new HttpError(400, 'Parcel weight in grams, e.g. 1300');
+			await q(g === null ? `update conversations set answers = coalesce(answers, '{}'::jsonb) - 'parcel_weight', needs_enrich=true where id=$1`
+				: `update conversations set answers = coalesce(answers, '{}'::jsonb) || jsonb_build_object('parcel_weight', $2::text), needs_enrich=true where id=$1`, g === null ? [id] : [id, `${g} g`]);
+		}
 		if (b.reset) await q('update conversations set price_items_edited=false, needs_enrich=true where id=$1', [id]);
-		else {
+		else if (Array.isArray(b.items)) {
 			const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map((i: any) => ({ code: normCode(String(i.code || '')), qty: Math.max(1, Math.min(100000, Math.round(Number(i.qty) || 1))), qty_stated: true }))
 				.filter((i: any) => i.code);
 			await q('update conversations set price_items=$2, price_items_edited=true, needs_enrich=true where id=$1', [id, JSON.stringify(items)]);
 		}
 		// a reply someone has not edited is rebuilt with the new table (and Claude composes it again in the background)
 		await enrichConversation(id);
-		await audit(ctx, 'email.price_table', 'conversation', id, b.reset ? { reset: true } : { items: b.items?.length });
+		await audit(ctx, 'email.price_table', 'conversation', id, b.reset ? { reset: true } : { items: b.items?.length, parcelGrams: b.parcelGrams });
 		return (await conversationTable(id))?.table || null;
 	});
 	/** Recompose the reply with Claude from the current facts and price table, with the staff's additional instructions. */

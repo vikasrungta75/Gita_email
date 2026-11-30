@@ -4,6 +4,7 @@
  *  - Price change log: "Price Change ….xlsx" (Date, Code No., Book Name, Previous Price, Current Price; any sheets)
  *  - Book weights: any sheet with a code column and a weight (g) column
  *  - India Post tariff: the tariff workbook (sheet "Air Parcel Rates": country, first 250 g, each further 250 g)
+ *  - Book sizes and weights: a weight range per Suchi size; a book without its own weight is placed in it by pages
  */
 import { HttpError, type Router } from '../http';
 import { requireRole } from '../auth';
@@ -11,9 +12,10 @@ import { audit } from '../audit';
 import { one, q } from '../db';
 import { readTable } from '../xlsx';
 import { normCode } from '../master/books';
-import { ensureSkillData, loadPriceChanges, loadSets, loadTariff } from '../master/skillData';
+import { ensureSkillData, loadAsins, loadPriceChanges, loadSets, loadTariff } from '../master/skillData';
 import { getMaster, refreshDocsFor } from '../master/values';
 import { airParcelPostage, tariffFor } from '../email/postage';
+import { estimateGrams, pageSpans, saveSizeWeights, sizeWeights } from '../master/sizeWeights';
 
 const bytesOf = (b: any) => {
 	const data = String(b?.data || '').replace(/^data:[^,]*,/, '');
@@ -35,6 +37,15 @@ const toDate = (v: unknown): string | null => {
 	if (m) return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
 	return null;
 };
+/** Each size with its range, the pages of its books in the book list, and what a typical (median) book weighs. */
+async function sizesView(orgId: number) {
+	const spans = await pageSpans(orgId);
+	const known = new Map((await q<any>(`select initcap(size_en) as size, count(*) filter (where weight_g is not null)::int as weighed from book_titles where org_id=$1 and size_en is not null group by 1`, [orgId])).map((r) => [r.size, r.weighed]));
+	return (await sizeWeights(orgId)).map((r) => {
+		const sp = spans.get(r.size);
+		return { ...r, span: sp || null, weighed: known.get(r.size) || 0, typical: sp?.median ? { pages: sp.median, grams: estimateGrams(r, sp.median, sp) } : null };
+	});
+}
 const refreshReplies = async (orgId: number) => (await import('../email/enrich')).markAllForEnrich(orgId);
 
 export function registerOps(r: Router) {
@@ -55,7 +66,18 @@ export function registerOps(r: Router) {
 			},
 			tariff: { countries: (await one<any>(`select count(*)::int n from intl_postage where org_id=$1 and service='air_parcel'`, [orgId])).n, updated: (await one<any>(`select max(updated_at) as d from intl_postage where org_id=$1`, [orgId])).d },
 			abroad: { gstPct: f.intlGstPct ?? 18, packingGrams: f.packingGrams ?? 0 },
+			sizes: await sizesView(orgId),
+			asins: await one<any>(`select count(*)::int as n, count(distinct code)::int as codes, count(*) filter (where source='book links')::int as from_links from asin_codes where org_id=$1`, [orgId]),
 		};
+	});
+	r.put('/api/master/ops/sizes', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const orgId = ctx.user!.orgId;
+		try { await saveSizeWeights(orgId, ctx.body?.rows, ctx.user!.id); } catch (e: any) { throw new HttpError(400, e.message); }
+		await refreshReplies(orgId);
+		refreshDocsFor(orgId, 'sizes');
+		await audit(ctx, 'master.size_weights', 'organisation', orgId, { rows: (ctx.body?.rows || []).map((r: any) => `${r.size} ${r.from_g}-${r.to_g} g`) });
+		return sizesView(orgId);
 	});
 	r.get('/api/master/ops/countries', async (ctx) => q('select country, first_slab::float as first, additional_slab::float as additional from intl_postage where org_id=$1 and service=$2 order by country', [ctx.user!.orgId, 'air_parcel']));
 	/** The postage calculator: a country and a weight. */
@@ -137,6 +159,26 @@ export function registerOps(r: Router) {
 		if (!r2.length) throw new HttpError(404, 'No book with that code');
 		await audit(ctx, 'master.weight', 'book', 0, { code: ctx.params.code, weight: w });
 		return { code: normCode(ctx.params.code), weight_g: w };
+	});
+
+	/** Amazon ASINs → codes: any sheet with an ASIN column and a code or SKU column (e.g. the ASIN master workbook). */
+	r.post('/api/master/ops/asins/upload', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const map: Record<string, string> = {};
+		for (const sheet of readTable(bytesOf(ctx.body), ctx.body?.fileName)) {
+			const hd = findHeader(sheet.rows, (h) => h.some((x) => x === 'asin' || x.startsWith('asin')) && h.some((x) => /code|sku/.test(x)));
+			if (!hd) continue;
+			const cA = hd.h.findIndex((x) => x === 'asin' || x.startsWith('asin'));
+			const cC = hd.h.findIndex((x, i) => i !== cA && /code|sku/.test(x));
+			for (const row of sheet.rows.slice(hd.i + 1)) {
+				const a = str(row[cA]).toUpperCase(); const c = str(row[cC]).replace(/\.0+$/, '');
+				if (/^[A-Z0-9]{10}$/.test(a) && c) map[a] = c;
+			}
+		}
+		if (!Object.keys(map).length) throw new HttpError(400, 'No ASINs found: the sheet needs an ASIN column and a code or SKU column');
+		const n = await loadAsins(ctx.user!.orgId, map, 'upload');
+		await audit(ctx, 'master.asins_uploaded', 'organisation', ctx.user!.orgId, { fileName: ctx.body?.fileName, asins: n });
+		return { asins: n };
 	});
 
 	r.post('/api/master/ops/tariff/upload', async (ctx) => {

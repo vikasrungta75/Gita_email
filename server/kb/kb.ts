@@ -73,11 +73,34 @@ const OPS_PLAYBOOK = `Rules that come from Gita Press operations (Gobind Bhawan 
 - Sets and combos ("set code", "combo code", "CB code") are one item: a multi-volume set (CB003 = books 26 + 27; 728 = Mahabharat 6 volumes 32–37), a combo of different books (CB001, CB002 of 10 books each) or a pack of copies (CB048 = 3 copies of 787; CB035 = 10 copies of 2153). Offer a set as one item at its price, naming its books. A set is available only when every book in it is.
 - Prices: the latest price in the price change log is the current price; otherwise the Suchi. Never quote an older price the reader saw elsewhere.
 - Availability in replies: "Available" when Gorakhpur (main or retail stock) has the book; never give counts. Amazon stock rules do not apply to readers ordering from Gita Press.
-- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (air parcel per 250 g, plus 18% GST); there is no difference by state or city. A parcel can weigh up to 20 kg; heavier orders go as several parcels. Registration (₹150) is extra if the reader asks for it.
+- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (air parcel per 250 g, plus 18% GST); there is no difference by state or city. Weights estimated from the book sizes make the postage "about" an amount, confirmed at dispatch. A parcel can weigh up to 20 kg; heavier orders go as several parcels. Registration (₹150) is extra if the reader asks for it.
 - Amazon: Gita Press books are also sold on Amazon (Vendor Central, shipped from Gorakhpur, Hyderabad and Kolkata, and Seller Central). A reader may be told the book can also be bought on Amazon using the ordering links; Gita Press cannot change an Amazon order, refund or delivery: the reader should contact Amazon for those.
 - Emails from Amazon itself (purchase orders, Vendor Central or Seller Central notices, listing or upload errors, appointment requests) are operations mail, not reader mail: sort them as Vendor / business and do not draft a reply to a reader.
 - Dates in Indian format (30 Nov 2026). Brief, clear, no recap of steps.`;
-const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international air parcel tariff (219 countries; first 250 g + each further 250 g or part), plus 18% GST, from the book weights (Master data → Sets, prices and postage).
+const AMAZON = `From the Gita Press Amazon inventory playbook — what helps when reading and answering email:
+- Amazon shows a Gita Press book in stock only when Gorakhpur holds enough of it (and at most 100 per listing), and Amazon's figures lag the stock by a day or more. So a reader may find a book "currently unavailable" on Amazon while Gita Press has it: when the price table shows it available, offer it directly from Gita Press. Never tell a reader the internal thresholds, stock counts or how listings are updated.
+- A set or combo on Amazon is in stock only when every book in it is; a pack (e.g. "pack of 3") is that many copies of one book.
+- Prices on Amazon should be the Gita Press current price (the latest price change, else the book list); a set is the sum of its books and a pack is the book price × copies. If a reader reports a different price on Amazon, give the Gita Press price from the price table, thank them and say the listing will be checked; do not promise Amazon's price, a refund of the difference or a change to an Amazon order (those are for Amazon).
+- Amazon seller SKUs that readers or Amazon may quote: "GITAPRESS_1112_D", "A-1112" or "1112_D" = book 1112; "695_pack of 5_PK_5" = 5 copies of 695; "1964,1965,1969", "69-70-71" or "2038 & 2039" = those books together (a set when they match one); "CBnnn" = a combo code. Gita Mail reads these into the price table.
+- Some book codes are themselves sets with their own stock: 86 (Manas-Peeyush, 7 volumes), 728 (Mahabharata, 6 volumes), 2312, 2360, 2390. Codes CB036–CB047 are old Amazon combo codes not in the combo list (Gita Mail knows their books but staff must confirm them); CB056–CB058 and CB064–CB068 are not known: ask staff which books they hold, never guess.
+- Emails from Amazon itself (Seller Central, Vendor Central) are operations mail: sort them as Vendor / business, never draft a reply to a reader, and summarise what is asked:
+  - Inventory feed results: "SUCCESS" = accepted; "SUCCESS (OTHER ERROR)" = the quantity was accepted but the listing has another problem, so it often does not take effect. An upload is applied only when a newer listing report shows it; a report downloaded within an hour or two of an upload looks "not applied".
+  - Error codes and who fixes them: 8541 catalogue conflict (the SKU/ISBN data differs from the ASIN in Amazon's catalogue, or several ASINs match; quantity usually not applied) — listing data; 100037 selling price below the listing's minimum price — price; 18320 main image missing or not compliant, listing suppressed — image; 18977 counterfeit without a test buy, listing blocked — account health appeal with invoices; 19084 other listing limitations — account health; 100893 variation family broken, a child ASIN missing a required attribute — listing data.
+  - Purchase orders: books are sent in full cartons only (books per carton from the Suchi; part cartons are not sent), from Delhi or Gorakhpur, filling the fewest POs per book; staff plan the dispatch.
+  - Amazon report times are UTC; Gita Press works in India time (IST).
+- Bulk orders: books are packed in cartons (the Suchi gives books per carton); staff may suggest rounding a large order to full cartons, but the reader decides.`;
+const AMAZON_MASTER = `From the Gita Press Amazon master playbook (ASIN master, Vendor Central and Seller Central, POs and invoices) — what helps when reading and answering email:
+- How Gita Press sells on Amazon: (1) Vendor Central — Amazon buys from Gita Press on purchase orders (vendor code X991M; other vendor codes such as EP95R are not ours unless staff say so); books are invoiced by Gita Press head office (invoices "GPHO-AMAZON-<n>") to Cocoblu Retail (Amazon's retail partner, Emporium Industrial Park, ESR Sohna, Gurugram) and delivered against an appointment to an Amazon warehouse (DED3, DED5, BLR4, BLR7 …); (2) Vendor Central Direct Fulfilment — Amazon customer orders shipped by Gita Press from Gorakhpur (GZMT), Hyderabad (HEMO) and Kolkata; (3) Seller Central — Gita Press's own seller account, shipped by Gita Press.
+- Authorised sellers of Gita Press books on Amazon: Gita Press itself and Cocoblu (Retail, Quick Commerce, Business); Conteur is treated as authorised too. Other sellers are third parties: some sell above the MRP, and some ASINs branded "Gita Press" are not Gita Press books (another publisher's cover, e.g. Geeta Pariwar listings, under legal review). When a reader complains about a price above MRP, a wrong or poorly printed book, or another publisher's book bought on Amazon: thank them, give the Gita Press price from the price table, suggest buying from Gita Press directly (or the ordering links), and say the listing will be reported; ask which seller it was if not said. Never promise action by Amazon.
+- ISBNs and ASINs: a numeric 10-character ASIN is the book's ISBN-10; Gita Press ISBNs start 978-81-293…, 978-81-87…, 978-93-… The correct ISBN is called "Gita Press correct ISBN". Gita Mail reads ASINs, ISBNs and amazon.in/dp/ links in an email into the price table where it knows the code.
+- Purchase-order language in Amazon mail: Remaining = Accepted − Received; a PO has a delivery window (start–end) and ship-to warehouse that can change between exports; an appointment covers a group of POs and is counted in units and cartons. Books invoiced and in transit are not "received" until Amazon's Received quantity changes; quantity sent above a PO's open quantity is not received against that PO. POs whose window ends before the appointment, or opens after it, need attention. Summarise such mail for staff; it is not reader mail.
+- Amazon cost is normally 75% of the MRP; the MRP on a set is the sum of its books, on a pack the book × copies. These are internal: never tell a reader.
+- Gita Diary / Dainandini (codes 2278–2282) are seasonal diaries with yearly editions; treat a diary request for "this year" as the current edition and let staff confirm.
+- A book "currently unavailable" may be in the print queue or held at a branch; never promise a reprint or arrival date unless staff give one.
+- The price change log and the stock rate occasionally disagree (e.g. codes 2340, 2194, 2284: ₹80 in stock, ₹70 in the log): the price table uses the log; if staff note a different price, theirs wins.
+- Reply in the language of the reader's last message (Hindi or English; readers also write Hinglish).`;
+const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international air parcel tariff (219 countries; first 250 g + each further 250 g or part), plus 18% GST and the packing weight. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Master data → Book sizes and weights: Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg).
+- When the weight is an estimate, say the postage is "about" the amount and is confirmed when the parcel is weighed at dispatch; never present it as final. When staff give the weighed parcel, the postage is final.
 - Other India Post services exist: ITPS (tracked packet, per 50 g, up to 2–5 kg) and EMS (Speed Post, per 250 g, up to 20–35 kg by country). Offer them only if the reader asks for faster or tracked delivery; staff confirm the rate.
 - Extras (also with GST): registration ₹150 per article; advice of delivery ₹20; insurance on request.
 - Rates are the same for the whole country: never by state, city or ZIP code.`;
@@ -105,8 +128,11 @@ export const SEEDS: Seed[] = [
 	{ key: 'ops_playbook', kind: 'skill', name: 'Gita Press operations (from the ops playbook)', applies_when: 'Every email Claude reads and every reply it writes', purposes: ['analysis', 'compose'], body: OPS_PLAYBOOK },
 	{ key: 'sets', kind: 'knowledge', category: 'other', name: 'Sets and combos', purposes: ['analysis', 'compose'], live: 'sets' },
 	{ key: 'india_post', kind: 'knowledge', category: 'shipping', name: 'India Post postage abroad', purposes: ['compose'], groups: ['international'], body: INDIA_POST },
+	{ key: 'amazon_ops', kind: 'knowledge', category: 'other', name: 'Amazon (from the Amazon inventory playbook)', purposes: ['analysis', 'compose'], body: AMAZON },
+	{ key: 'amazon_master', kind: 'knowledge', category: 'other', name: 'Amazon business (from the Amazon master playbook)', purposes: ['analysis', 'compose'], body: AMAZON_MASTER },
 	{ key: 'ref_ops_playbook', kind: 'knowledge', category: 'other', name: 'Reference: Gita Press operations playbook (full text)', purposes: ['compose'], body: readSkill('gita-press-ops.md'), active: false },
 	{ key: 'ref_amazon_ops', kind: 'knowledge', category: 'other', name: 'Reference: Amazon inventory operations (full text)', purposes: ['compose'], body: readSkill('gita-press-amazon-inventory-ops.md'), active: false },
+	{ key: 'ref_amazon_master', kind: 'knowledge', category: 'other', name: 'Reference: Amazon master playbook (full text)', purposes: ['compose'], body: readSkill('gita-press-amazon-master.md'), active: false },
 ];
 
 /** Pre-fill an organisation's skills and knowledge (once; entries added later in code are added too). */
@@ -122,7 +148,7 @@ export async function ensureKb(orgId: number) {
 			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'seed','Gita Mail',$11) on conflict do nothing returning id`,
 			[orgId, s.key, s.kind, s.category || null, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body || null, s.live || null, s.active !== false]);
 		if (r && !s.live) await q(`insert into kb_versions (entry_id, version, name, applies_when, groups, purposes, body, active, changed_by, note) values ($1,1,$2,$3,$4,$5,$6,$7,'Gita Mail',$8)`,
-			[r.id, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body, s.active !== false, s.key.startsWith('ref_') || s.key === 'ops_playbook' || s.key === 'india_post' ? 'From the Gita Press operations skills' : 'Pre-filled from the rules in the code']);
+			[r.id, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body, s.active !== false, s.key.startsWith('ref_') || s.key === 'ops_playbook' || s.key === 'india_post' || s.key === 'amazon_ops' || s.key === 'amazon_master' ? 'From the Gita Press operations skills' : 'Pre-filled from the rules in the code']);
 	}
 	cache.delete(orgId);
 }
@@ -218,7 +244,8 @@ export async function knowledgeForPrompt(orgId: number, ctx: KnowledgeContext): 
 		const body = k.live ? await liveBody(orgId, k.live) : String(k.body || '').trim();
 		if (body) out.push(`## Knowledge (${k.category || 'other'}): ${k.name}\n${body}`);
 	}
-	return out.join('\n\n').slice(0, 24000);
+	// the whole set fits comfortably (about 25,000 characters); the cap only guards against runaway entries
+	return out.join('\n\n').slice(0, 36000);
 }
 
 // ── editing ─────────────────────────────────────────────────────────────────

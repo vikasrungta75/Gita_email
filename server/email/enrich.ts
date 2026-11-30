@@ -411,10 +411,10 @@ export async function buildReply(c: Ctx): Promise<Built> {
 			if (intl) {
 				// India Post air parcel postage (with GST) is in the table; what it needs and does not have is asked
 				const ab = t.abroad!;
-				if (ab.postage !== null) put('intl_shipping', `${inr(ab.postage)} (India Post air parcel to ${ab.tariffCountry}, ${ab.grams} g${ab.parcels > 1 ? ` in ${ab.parcels} parcels` : ''}, incl. ${ab.gstPct}% GST)`, ab.weighed && !c.answers.parcel_weight ? 'India Post tariff and book weights' : 'India Post tariff');
+				if (ab.postage !== null) put('intl_shipping', `${ab.estimated ? 'about ' : ''}${inr(ab.postage)} (India Post air parcel to ${ab.tariffCountry}, ${ab.estimated ? 'about ' : ''}${ab.grams} g${ab.parcels > 1 ? ` in ${ab.parcels} parcels` : ''}, incl. ${ab.gstPct}% GST${ab.estimated ? '; estimated from the book sizes, confirmed at dispatch' : ''})`, c.answers.parcel_weight ? 'India Post tariff and the parcel weight given' : ab.estimated ? 'India Post tariff and Master data → Book sizes and weights' : 'India Post tariff and book weights');
 				else if (!ab.country) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('country', "Reader's country (for the India Post postage)")}`);
 				else if (!ab.tariffCountry) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${put('intl_shipping', null, null, 'intl_shipping', `India Post postage to ${ab.country} (the country is not in the India Post tariff)`)}`);
-				else parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('parcel_weight', `Parcel weight in grams (books and packing) for postage to ${ab.tariffCountry}${ab.missingWeights.length ? ` — no weight in Master data for ${ab.missingWeights.join(', ')}` : ''}`)}`);
+				else parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('parcel_weight', `Parcel weight in grams (books and packing) for postage to ${ab.tariffCountry}${ab.missingWeights.length ? ` — no weight or size in Master data for ${ab.missingWeights.join(', ')}` : ''}`)}`);
 			}
 			if (isBulk) bulk = { items: t.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.unit, available: l.available })), totals: t.missing.length ? null : { bookValue: t.bookValue, discount: t.discount, postage: t.postage, total: t.total } };
 		}

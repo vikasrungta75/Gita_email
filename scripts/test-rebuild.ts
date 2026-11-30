@@ -249,9 +249,18 @@ assert.equal(Number(bulkReq.value), 10400);
 
 const it = await get(cIntl.id);
 assert.equal(it.primary_group, 'international');
-assert.ok(it.completeness < 100, 'international shipping not yet known');
-assert.ok(it.open_questions.some((x: any) => ['country', 'parcel_weight'].includes(x.key)), `the country or parcel weight is asked: ${JSON.stringify(it.open_questions.map((x: any) => x.key))}`);
+// the country (USA) is read from the email and the weight estimated from the book's size (Large, 400 pages)
+assert.equal(it.completeness, 100, `postage estimated at once: ${JSON.stringify(it.open_questions)}`);
+const estOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
+assert.match(estOut.text, /India Post air parcel to United States of America \(about [\d.]+ kg, incl\. 18% GST; estimated from the book sizes, confirmed at dispatch\)\s+about [\d,]+\.\d\d/, estOut.text);
+assert.match(estOut.text, /Grand total \(about; postage confirmed at dispatch\)\s+about /, 'the total is an estimate too');
 assert.match((await draftOf(cIntl.id)).body, /SWIFT/, 'international payment details include SWIFT');
+// a book with neither a weight nor a size: the parcel weight is asked
+await q("update book_titles set size_en=null where org_id=$1 and code='9901'", [orgId]);
+await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
+await enrichPending(orgId, Date.now() + 60_000);
+assert.ok((await get(cIntl.id)).open_questions.some((x: any) => x.key === 'parcel_weight'), 'no size or weight: the parcel weight is asked');
+await q("update book_titles set size_en='Large' where org_id=$1 and code='9901'", [orgId]);
 await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'kalyan_modes','Kalyan dispatch modes','Ordinary post or registered post') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
 // India Post air parcel postage, from the reader's country and the book weights, with 18% GST
 await q(`update conversations set answers = coalesce(answers,'{}'::jsonb) || '{"country":"USA"}'::jsonb where id=$1`, [cIntl.id]);
@@ -949,7 +958,91 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	const kp = await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'international' });
 	assert.match(kp, /Gita Press operations/); assert.match(kp, /India Post postage abroad/);
 	assert.ok(!/India Post postage abroad/.test(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'kalyan' })), 'India Post knowledge only for international emails');
+	// the Amazon playbook: its relevant part for every email; SKUs read into the price table; old combo codes kept
+	const amz = kb.find((e: any) => e.key === 'amazon_ops');
+	assert.ok(amz.active && !amz.groups.length && amz.purposes.includes('analysis') && amz.purposes.includes('compose'), 'Amazon knowledge for every email');
+	assert.match(amz.body, /8541 catalogue conflict/); assert.match(amz.body, /full cartons/);
+	assert.match(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'retail_order' }), /Amazon \(from the Amazon inventory playbook\)/);
+	assert.ok((await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'international' })).length < 36000, 'nothing is cut off');
+	assert.deepEqual(ops.data.sets.filter((x: any) => x.source === 'legacy').map((x: any) => x.code).slice(0, 2), ['CB036', 'CB037'], 'old Amazon combo codes are recognised');
+	const { matchTitles, parseSku } = await import('../server/email/prices');
+	assert.deepEqual(parseSku('695_pack of 5_PK_5'), { codes: ['695'], pack: 5 }); assert.deepEqual(parseSku('GITAPRESS_1112_D'), { codes: ['1112'], pack: 1 });
+	assert.equal(parseSku('Gita Sadhak Sanjivani'), null); assert.equal(parseSku('1112'), null);
+	const mt = await matchTitles(orgId, [{ title: '', code: 'GITAPRESS_9901_D', qty: 2, qty_stated: true }, { title: '9901-9902_D', code: '', qty: 1, qty_stated: true }, { title: '9902_pack of 3_PK_3', code: '', qty: 2, qty_stated: true }]);
+	assert.deepEqual(mt.items.map((i) => [i.code, i.qty]), [['9901', 2], ['CB990', 1], ['CB991', 2]], `Amazon SKUs → a book, a set, a pack: ${JSON.stringify(mt)}`);
+	// a pack with no set code is that many copies of the book
+	assert.deepEqual((await matchTitles(orgId, [{ title: '9901_pack of 4_PK_4', code: '', qty: 1, qty_stated: true }])).items.map((i) => [i.code, i.qty]), [['9901', 4]]);
+	// the Amazon master playbook: its knowledge for every email, ASINs and ISBNs read into the price table, CB071 learned
+	const amm = kb.find((e: any) => e.key === 'amazon_master');
+	assert.ok(amm.active && !amm.groups.length, 'Amazon master knowledge for every email'); assert.match(amm.body, /Cocoblu/);
+	assert.equal(kb.find((e: any) => e.key === 'ref_amazon_master').active, false); assert.match(kb.find((e: any) => e.key === 'ref_amazon_master').body, /T7b\. PO balance/);
+	assert.ok(ops.data.asins.n >= 389, 'ASINs from the playbook');
+	assert.deepEqual(ops.data.sets.find((x: any) => x.code === 'CB071')?.codes, ['987'], 'CB071 = 2 × 987, learned from invoices');
+	const { isbn13to10, asinsIn } = await import('../server/email/prices');
+	assert.equal(isbn13to10('978-81-293-0099-0'), '8129300990');
+	assert.deepEqual(asinsIn('https://www.amazon.in/dp/B0FNLGF2N2?ref=x'), ['B0FNLGF2N2']);
+	await q(`insert into asin_codes (org_id, asin, code, sku, source) values ($1,'B0TEST9901','9901','9901_D1','test'), ($1,'B0TESTPK03','9902','9902_D1_PK_3','test') on conflict (org_id, asin) do update set code=excluded.code, sku=excluded.sku`, [orgId]);
+	const ma = await matchTitles(orgId, [{ title: 'https://www.amazon.in/dp/B0TEST9901', code: '', qty: 1, qty_stated: true }, { title: 'Bhajan pack B0TESTPK03', code: '', qty: 1, qty_stated: true }]);
+	assert.deepEqual(ma.items.map((i) => [i.code, i.qty]), [['9901', 1], ['CB991', 1]], `ASIN → book, ASIN of a pack → the pack set: ${JSON.stringify(ma)}`);
+	const up = await call('POST', '/api/master/ops/asins/upload', { fileName: 'a.xlsx', data: b64([{ name: 'Master', header: ['GP code', 'ASIN'], rows: [['9903', 'B0TEST9903']] }]) });
+	assert.equal(up.data.asins, 1); assert.equal((await one<any>(`select code from asin_codes where org_id=$1 and asin='B0TEST9903'`, [orgId])).code, '9903');
+	// books per carton for bulk orders
+	await q("update book_titles set carton=20 where org_id=$1 and code='9901'", [orgId]);
+	assert.equal((await priceTable(orgId, [{ code: '9901', qty: 45, qty_stated: true }], { kind: 'bulk' })).lines[0].carton, 20);
 	await q(`delete from book_sets where org_id=$1 and set_code in ('CB990','CB991','CB992')`, [orgId]);
+}
+
+// ── book sizes and weights: a range per size, a book placed in it by pages; postage abroad as an estimate ──
+{
+	const { estimateGrams, SIZE_DEFAULTS } = await import('../server/master/sizeWeights');
+	const med = { ...SIZE_DEFAULTS[1], size_hi: null };
+	assert.equal(estimateGrams(med, 16, { lo: 16, hi: 516, median: 128, books: 10 }), 250, 'the thinnest book weighs the bottom of the range');
+	assert.equal(estimateGrams(med, 266, { lo: 16, hi: 516, median: 128, books: 10 }), 630, 'half way by pages: half way in the range (to 10 g)');
+	assert.equal(estimateGrams(med, 2000, { lo: 16, hi: 516, median: 128, books: 10 }), 1000, 'a very thick book weighs the top, not more');
+	assert.equal(estimateGrams(med, null, { lo: 16, hi: 516, median: 128, books: 10 }), 630, 'no pages: the middle');
+	assert.equal(estimateGrams({ ...SIZE_DEFAULTS[4], size_hi: null }, 300), 100, 'Tiny: one weight');
+	assert.equal(estimateGrams(undefined, 100), null);
+	const ops = await call('GET', '/api/master/ops');
+	assert.deepEqual(ops.data.sizes.slice(0, 4).map((r: any) => [r.size, r.from_g, r.to_g]), [['Small', 50, 250], ['Medium', 250, 1000], ['Large', 1000, 3000], ['Jumbo', 3000, 5000]], 'the four sizes as given');
+	assert.deepEqual(ops.data.sizes.slice(4).map((r: any) => r.size), ['Tiny', 'Matchbox', 'Sticker']);
+	assert.equal(ops.data.sizes[0].size_hi, 'पॉकेट');
+	// editable: a bad range is refused; a good one is saved and used at once
+	const rows = ops.data.sizes.map((r: any) => ({ ...r }));
+	rows[2] = { ...rows[2], from_g: 3000, to_g: 1000 };
+	assert.equal((await call('PUT', '/api/master/ops/sizes', { rows })).status, 400, '"from" more than "to" is refused');
+	rows[2] = { ...rows[2], from_g: 1200, to_g: 1200 };
+	const saved = await call('PUT', '/api/master/ops/sizes', { rows });
+	assert.equal(saved.status, 200); assert.equal(saved.data[2].from_g, 1200);
+	await q("update book_titles set weight_g=null where org_id=$1 and code='9901'", [orgId]);
+	const pt = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
+	assert.equal(pt.lines[0].weight, 1200); assert.equal(pt.lines[0].weightFrom, 'size');
+	assert.equal(pt.abroad!.grams, 2400); assert.equal(pt.abroad!.estimated, true);
+	// a book's own weight comes first and is not an estimate
+	await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
+	const pk = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
+	assert.equal(pk.abroad!.grams, 900); assert.equal(pk.abroad!.estimated, false);
+	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,646\.40/);
+	assert.match(tableText(pt, true), /लगभग/, 'the estimate in Hindi');
+	// staff can give the weighed parcel on the email; clearing it goes back to the estimate
+	const cAbroad = await send('kiran.rb@example.com', 'Kiran', 'Books to Canada', 'I live in Toronto, Canada. Please send code 9901 x 2. What is the postage?');
+	await analysePending(orgId, 10);
+	await enrichPending(orgId, Date.now() + 60_000);
+	const intl = await one<any>(`select id, primary_group from conversations where id=$1`, [cAbroad.id]);
+	assert.equal(intl.primary_group, 'international');
+	const pw = await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: 1300 });
+	assert.equal(pw.status, 200); assert.equal(pw.data.abroad.grams, 1300); assert.equal(pw.data.abroad.given, true); assert.equal(pw.data.abroad.estimated, false);
+	assert.equal((await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: -5 })).status, 400);
+	const cl = await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: null });
+	assert.equal(cl.data.abroad.given, false);
+	// the discount PDF shows the weights by size
+	rows[2] = { ...rows[2], from_g: 1000, to_g: 3000 };
+	await call('PUT', '/api/master/ops/sizes', { rows });
+	const { makeStandardPdf } = await import('../server/email/docgen');
+	const pdfFile = `/tmp/gm-discount-${process.pid}.pdf`;
+	fs.writeFileSync(pdfFile, await makeStandardPdf(orgId, 'discount'));
+	const pdfText = (await import('node:child_process')).execFileSync('pdftotext', ['-layout', pdfFile, '-']).toString();
+	assert.match(pdfText, /Approximate weight of a book, by size/); assert.match(pdfText, /Large.*1 kg – 3 kg/);
+	fs.unlinkSync(pdfFile);
 }
 
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──

@@ -54,7 +54,7 @@ export default function OpsData() {
 			<Card title="Sets and combos" accent={COLORS.saffron}
 				sub="A set (CB003 = 26 + 27), a combo of different books or a pack of copies (CB048 = 3 × 787) is one line in a reply's price table, at its own price or the sum of its books, with the books named. It is available when every book is in stock at Gorakhpur, or stock is held under the set code itself."
 				actions={manager && <UploadButton path="/master/ops/sets/upload" label="Upload the combo list" onDone={(r) => done(`${r.sets} sets loaded`)()} />}>
-				<div className="row gap-8 mb-8"><input className="input sm" style={{ maxWidth: 320 }} placeholder="Find a set by code, title or book code" value={setFilter} onChange={(e) => setSetFilter(e.target.value)} /><span className="xs faint">{data.sets.filter((s: any) => s.source === 'combo').length} from the combo list, {data.sets.filter((s: any) => s.source !== 'combo').length} from the Suchi</span></div>
+				<div className="row gap-8 mb-8"><input className="input sm" style={{ maxWidth: 320 }} placeholder="Find a set by code, title or book code" value={setFilter} onChange={(e) => setSetFilter(e.target.value)} /><span className="xs faint">{data.sets.filter((s: any) => s.source === 'combo').length} from the combo list, {data.sets.filter((s: any) => s.source === 'suchi').length} from the Suchi{data.sets.some((s: any) => s.source === 'legacy') ? `, ${data.sets.filter((s: any) => s.source === 'legacy').length} old Amazon combo codes to confirm (add them to the combo list to replace)` : ''}</span></div>
 				<div className="table-wrap" style={{ maxHeight: 360 }}><table className="table">
 					<thead><tr><th>Code</th><th>Set</th><th>Kind</th><th>Books</th><th className="num">Copies</th></tr></thead>
 					<tbody>{sets.map((s: any) => (
@@ -73,9 +73,19 @@ export default function OpsData() {
 				</table></div>
 			</Card>
 
+			{data.asins && (
+				<Card title="Amazon ASINs" accent={COLORS.maroon}
+					sub="An ASIN, ISBN or amazon.in/dp/ link in an email is read into the price table as the book or set it is listed under. From the Amazon master playbook and the Amazon links in Book links; upload the ASIN master (an ASIN column and a code or SKU column) to add more."
+					actions={manager && <UploadButton path="/master/ops/asins/upload" label="Upload ASINs" onDone={(r) => done(`${r.asins} ASINs saved`)()} />}>
+					<div className="small">{data.asins.n.toLocaleString('en-IN')} ASINs for {data.asins.codes.toLocaleString('en-IN')} codes{data.asins.from_links ? ` (${data.asins.from_links.toLocaleString('en-IN')} from the book links)` : ''}.</div>
+				</Card>
+			)}
+
+			<SizesCard sizes={data.sizes} manager={manager} onSaved={done('Book sizes and weights saved: replies abroad are being worked out again')} />
+
 			<div className="grid g-2" style={{ gap: 16 }}>
 				<Card title="Book weights" accent={COLORS.teal}
-					sub={`Used for postage abroad. ${data.weights.known} of ${data.weights.books} books have a weight; when a book in a reply has none, staff are asked for the parcel weight.`}
+					sub={`A book's own weight, used before the estimate from its size. ${data.weights.known} of ${data.weights.books} books have one.`}
 					actions={manager && <UploadButton path="/master/ops/weights/upload" label="Upload weights" onDone={(r) => done(`${r.books} weights saved`)()} />}>
 					<div className="row gap-8 mb-8">
 						<input className="input sm" style={{ width: 110 }} placeholder="Code" value={weight.code} onChange={(e) => setWeight({ ...weight, code: e.target.value })} aria-label="Book code" />
@@ -108,3 +118,43 @@ export default function OpsData() {
 		</div>
 	);
 }
+
+const grams = (n: number | null | undefined) => (n === null || n === undefined ? '–' : n >= 1000 ? `${(n / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : `${n} g`);
+
+/** Book sizes and weights: a range per Suchi size; a book is placed in its range by its pages. */
+function SizesCard({ sizes, manager, onSaved }: { sizes: any[]; manager: boolean; onSaved: () => void }) {
+	const toast = useToast();
+	const [rows, setRows] = useState<any[] | null>(null);
+	const view = rows || sizes;
+	const changed = !!rows && JSON.stringify(rows.map(strip)) !== JSON.stringify(sizes.map(strip));
+	const save = useMutation({
+		mutationFn: () => api('/master/ops/sizes', { method: 'PUT', body: { rows: view.map(strip) } }),
+		onSuccess: () => { setRows(null); onSaved(); }, onError: (e: any) => toast(e.message, 'error'),
+	});
+	const set = (i: number, k: string, v: string) => setRows(view.map((r, j) => (j === i ? { ...r, [k]: v === '' ? null : v } : r)));
+	const num = (i: number, k: string, ph?: string) => (
+		<input className="input sm num-in" type="number" min={0} disabled={!manager} value={view[i][k] ?? ''} placeholder={ph} onChange={(e) => set(i, k, e.target.value)} aria-label={`${view[i].size} ${k}`} />
+	);
+	return (
+		<Card title="Book sizes and weights" accent={COLORS.saffron}
+			sub="For postage abroad, a book without its own weight is weighed by its Suchi size: a book as thin as the thinnest of its size weighs the bottom of the range, one as thick as the thickest the top, and the rest in between by pages (the thinnest and thickest 5% of the book list are left out, so a stray entry does not stretch the scale). Replies then give the postage as an estimate, confirmed at dispatch. Pages left empty come from the book list."
+			actions={manager && <span className="row gap-8">{changed && <button className="btn ghost sm" onClick={() => setRows(null)}>Undo</button>}<button className="btn sm primary" disabled={!changed || save.isPending} onClick={() => save.mutate()}>Save sizes</button></span>}>
+			<div className="table-wrap"><table className="table sizes-table">
+				<thead><tr><th>Size</th><th className="num">From (g)</th><th className="num">To (g)</th><th className="num">Pages at the bottom</th><th className="num">Pages at the top</th><th className="num">Books</th><th>A typical book</th></tr></thead>
+				<tbody>{view.map((r: any, i: number) => (
+					<tr key={r.size}>
+						<td className="small"><b>{r.size}</b>{r.size_hi ? <div className="xs faint">{r.size_hi}</div> : null}</td>
+						<td className="num">{num(i, 'from_g')}</td>
+						<td className="num">{num(i, 'to_g')}</td>
+						<td className="num">{Number(r.from_g) < Number(r.to_g) ? num(i, 'pages_lo', r.span?.lo != null ? String(r.span.lo) : '–') : <span className="xs faint">one weight</span>}</td>
+						<td className="num">{Number(r.from_g) < Number(r.to_g) ? num(i, 'pages_hi', r.span?.hi != null ? String(r.span.hi) : '–') : null}</td>
+						<td className="num small">{r.span?.books ?? 0}{r.weighed ? <div className="xs faint">{r.weighed} weighed</div> : null}</td>
+						<td className="small">{r.typical && !rows ? <>{r.typical.pages} pages ≈ <b>{grams(r.typical.grams)}</b></> : rows ? <span className="xs faint">after saving</span> : '–'}</td>
+					</tr>
+				))}</tbody>
+			</table></div>
+			<div className="xs faint mt-8">The ranges you set: Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg. Jumbo needs a top weight to place books in it; Tiny, Matchbox and Sticker have one weight each (set From and To the same). The discount PDF shows these weights to readers.</div>
+		</Card>
+	);
+}
+const strip = (r: any) => ({ size: r.size, size_hi: r.size_hi, from_g: r.from_g === null ? null : Number(r.from_g), to_g: r.to_g === null ? null : Number(r.to_g), pages_lo: r.pages_lo === null || r.pages_lo === undefined ? null : Number(r.pages_lo), pages_hi: r.pages_hi === null || r.pages_hi === undefined ? null : Number(r.pages_hi) });

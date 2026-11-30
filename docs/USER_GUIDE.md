@@ -156,12 +156,30 @@ Sets, prices and postage (below).
   alongside.
 * **Price change log**: the latest dated row for a book is the price replies use. Then the Suchi, then the price list,
   then the Gorakhpur stock rate. The book list PDF uses the same order.
-* **Book weights**: used for postage abroad. Edit a weight in place or upload a sheet (Book code, Book weight (g)).
-  Only a few weights are known yet; until a book has one, a reply to a reader abroad asks for the parcel weight.
+* **Book sizes and weights**: a weight range for each Suchi size — Small 50–250 g (under 250 g), Medium 250 g–1 kg,
+  Large 1–3 kg, Jumbo 3–5 kg (over 3 kg; the top is needed to place books in it), and one weight each for Tiny
+  (100 g), Matchbox (50 g) and Sticker (10 g). All are editable. A book without its own weight is placed in its size's
+  range by its pages: as thin as the thinnest books of that size → the bottom, as thick as the thickest → the top (the
+  thinnest and thickest 5% are left out so a stray entry does not stretch the scale; **Pages at the bottom / top** can
+  be set by hand). **A typical book** shows what the median book of each size weighs. The discount PDF shows these
+  weights to readers.
+* **Book weights**: a book's own weight, used before the size estimate. Edit in place or upload a sheet (Book code,
+  Book weight (g)).
+* **Amazon ASINs**: an ASIN, ISBN or amazon.in/dp/ link in an email is read into the price table as the book, set or
+  pack it is listed under (389 ASINs from the Amazon master playbook plus those in Book links; upload the ASIN master
+  to add more). Amazon seller SKUs (GITAPRESS_1112_D, 695_pack of 5_PK_5, 1964,1965,1969) are read the same way.
 * **India Post postage abroad**: the international air parcel tariff for 219 countries (first 250 g, each further
   250 g), with a calculator. 18% GST is added (Freight charges → GST %), plus the packing weight you set there. A parcel
   is at most 20 kg, so a heavier order goes as several parcels. The country is taken from the email when the reader
-  names one (USA, UK, Dubai, Canada …); otherwise the reply asks for it.
+  names one (USA, UK, Dubai, Canada …); otherwise the reply asks for it. When any weight comes from the book sizes, the
+  reply gives the postage and the total as **about** the amount, "estimated from the book sizes, confirmed at
+  dispatch". If the parcel has been weighed, type its weight in the price table (**Parcel weighed**) and the postage
+  becomes final; **Clear** goes back to the estimate. Only a book with neither a weight nor a size makes the reply ask
+  for the parcel weight.
+* Sets also include the old Amazon combo codes CB036–CB047 (marked *books to confirm* in the price table until they are
+  added to the combo list) and CB071 (Durga Saptashati Telugu, pack of 2). Bulk price tables show how many full
+  cartons a quantity makes (books per carton from the Suchi). Size, pages and books per carton missing from the book
+  list are filled from the Suchi Patra V8 (an upload always wins).
 
 ## Settings
 
