@@ -62,7 +62,7 @@ export default function Insights() {
 							options={{
 								colors: [COLORS.pink],
 								plotOptions: { heatmap: { radius: 4, shadeIntensity: 0.6, colorScale: { ranges: [{ from: 0, to: 0, color: '#F8FAFC', name: 'none' }] } } },
-								dataLabels: { enabled: true, style: { colors: ['#0F172A'], fontWeight: 600 } },
+								dataLabels: { enabled: true, style: { colors: ['#2A1C14'], fontWeight: 600 } },
 								legend: { show: false },
 								stroke: { width: 2, colors: ['#fff'] },
 							}} />

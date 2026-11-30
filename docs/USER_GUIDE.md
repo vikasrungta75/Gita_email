@@ -44,7 +44,7 @@ email). Keyboard: `j`/`k` or arrows to move, `Enter` to open, `/` to search.
    English; found facts green, missing ones yellow; the price table appears where it goes in the email. A request
    for free books always gets: *"Gita Press does not have a policy of providing books free of charge for
    distribution. Our books are available at very affordable prices."* (or the Hindi wording). Purchase replies end
-   with the website and Amazon links (Settings → Reply drafts). Claude's text is checked — every fact, question,
+   with the website and Amazon links (Settings → Replies → Signature and links). Claude's text is checked — every fact, question,
    figure and the table kept, the right language, no quotation wording, no stock counts — and if it fails, the
    reply built from the records is shown with the reason.
    **Attach documents** adds standard PDFs (Settings → Documents) as chips; Claude may suggest one, shown as
@@ -70,7 +70,7 @@ email out of the way (automated, internal and supplier mail go there by themselv
   has a branch with the book, the ordering links and bank details.
 * International: the price table, international shipping, bank details with SWIFT.
 
-**Criticality.** Each group or sub-tag starts at a level (Settings → Emails); waiting longer than the reply target
+**Criticality.** Each group or sub-tag starts at a level (Settings → Replies → Reply targets); waiting longer than the reply target
 (working days) makes it High, longer than twice the target Critical. Money taken but books not received is Critical.
 
 ## Bulk orders
@@ -82,7 +82,7 @@ not send quotations: prices go in the price table inside the email.
 
 ## Customer database (Kalyan)
 
-* **All customers**: upload the complete customer file (CustNo …). Only the useful columns are kept (Settings → Emails).
+* **All customers**: upload the complete customer file (CustNo …). Only the useful columns are kept (Settings → System → Reading mail).
 * **Current year customers**: upload the current-year file (Duration, No, Name, Address, Location, State, Country, Post
   code, then receipt number and payment date). The year comes from the latest payment date; change it before confirming.
 * Uploads only add and update; net new customers in a current-year upload are added to all customers too.
@@ -139,7 +139,8 @@ can be bookmarked or shared, and dashboards open it already filtered.
 Locations · Others (delivery partners and tracking sites, Kalyan subscription types and prices, dispatch modes, order
 statuses, state spellings) · Bank details (admin only, audited) with the payment QR · Discount details · Freight charges ·
 Book list (Suchi: the PDF or the Excel version; check summary first) · Book links (gitapress.org and Amazon) · Books
-(combined): one row per code with both, editable; a price or size edited here is kept when the next Suchi is uploaded.
+(combined): one row per code with both, editable; a price or size edited here is kept when the next Suchi is uploaded ·
+Sets, prices and postage (below).
 
 **Book list (Suchi)** and **Book links** each have a **Dashboard**, **All data** and **Upload and history**:
 * Suchi: titles, sets, best sellers, typical price, titles in and out of stock at Gorakhpur, titles with an online link;
@@ -147,39 +148,106 @@ Book list (Suchi: the PDF or the Excel version; check summary first) · Book lin
 * Book links: gitapress.org and Amazon coverage, books with no link, by language; best sellers with no online link. The
   links open from the table.
 
+**Sets, prices and postage** (from the Gita Press operations playbook; each part can be replaced by an upload):
+* **Sets and combos**: the 55 set codes — multi-volume sets (CB003 = 26 + 27), combos of different books and packs of
+  copies (CB048 = 3 × 787). In a reply a set is **one line** in the price table with its books named underneath, at the
+  set's own price, or else the sum of its books × copies. A set is **available** when every book in it is in stock at
+  Gorakhpur (main or retail stock above 0), or when stock is held under the set code itself. Sets in the Suchi are kept
+  alongside.
+* **Price change log**: the latest dated row for a book is the price replies use. Then the Suchi, then the price list,
+  then the Gorakhpur stock rate. The book list PDF uses the same order.
+* **Book sizes and weights**: a weight range for each Suchi size — Small 50–250 g (under 250 g), Medium 250 g–1 kg,
+  Large 1–3 kg, Jumbo 3–5 kg (over 3 kg; the top is needed to place books in it), and one weight each for Tiny
+  (100 g), Matchbox (50 g) and Sticker (10 g). All are editable. A book without its own weight is placed in its size's
+  range by its pages: as thin as the thinnest books of that size → the bottom, as thick as the thickest → the top (the
+  thinnest and thickest 5% are left out so a stray entry does not stretch the scale; **Pages at the bottom / top** can
+  be set by hand). **A typical book** shows what the median book of each size weighs. The discount PDF shows these
+  weights to readers.
+* **Book weights**: a book's own weight, used before the size estimate. Edit in place or upload a sheet (Book code,
+  Book weight (g)).
+* **Amazon ASINs**: an ASIN, ISBN or amazon.in/dp/ link in an email is read into the price table as the book, set or
+  pack it is listed under (389 ASINs from the Amazon master playbook plus those in Book links; upload the ASIN master
+  to add more). Amazon seller SKUs (GITAPRESS_1112_D, 695_pack of 5_PK_5, 1964,1965,1969) are read the same way.
+* **India Post postage abroad**: the international air parcel tariff for 219 countries (first 250 g, each further
+  250 g), with a calculator. 18% GST is added (Freight charges → GST %), plus the packing weight set there (200 g per parcel unless changed). A parcel
+  is at most 20 kg, so a heavier order goes as several parcels. The country is taken from the email when the reader
+  names one (USA, UK, Dubai, Canada …); otherwise the reply asks for it. When any weight comes from the book sizes, the
+  reply gives the postage and the total as **about** the amount, "estimated from the book sizes, confirmed at
+  dispatch". If the parcel has been weighed, type its weight in the price table (**Parcel weighed**) and the postage
+  becomes final; **Clear** goes back to the estimate. Only a book with neither a weight nor a size makes the reply ask
+  for the parcel weight.
+* Sets also include the old Amazon combo codes CB036–CB047 (marked *books to confirm* in the price table until they are
+  added to the combo list) and CB071 (Durga Saptashati Telugu, pack of 2). Bulk price tables show how many full
+  cartons a quantity makes (books per carton from the Suchi). Size, pages and books per carton missing from the book
+  list are filled from the Suchi Patra V8 (an upload always wins).
+
 ## Settings
 
-* **Reply drafts and signature**: the signature in English and in Hindi (the draft uses the reader's language), the Gita
+Settings has two sections. **Replies**: what Claude knows and follows and what goes into each reply. **System**: the
+organisation, mailboxes, users, status and the audit log. Master data has its own page.
+
+**Replies**
+* **Skills & Knowledge**: what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
+  reply rules, tone and greeting, order problems, Kalyan, free books, bulk orders, and the **Gita Press operations
+  playbook**, used for every email: sets and combos, prices from the price change log, availability, India Post
+  postage abroad, Amazon and vendor mail); *knowledge* is what Gita Press knows (policies, branches, payment,
+  shipping, sets and combos, India Post abroad, Kalyan, links, corrections from Needs review). Everything starts
+  pre-filled. The full texts of the two operations playbooks are kept as reference entries, switched off. Branches,
+  bank details, postage, discount, sets, Kalyan prices, links and corrections are linked to Master data and Settings:
+  read-only here and always current. Switch any entry on or off, **Edit** it (each change is a version — who and when
+  — and **Versions** can restore an earlier one), or **Enhance with Claude**: Claude proposes a change shown line by
+  line, and nothing changes until you **Approve**. Every email Claude reads and every reply it writes uses the entries
+  that are on. The fixed rules (exact free-books wording, no quotations, no stock counts, prices only from the book
+  list) are also checked in the program, so editing a skill cannot switch them off.
+  **Learning from sent replies**: Claude reads the replies Gita Press sent (from Gita Mail or typed in Gmail) next to
+  the emails they answered — and above all the changes staff made to Gita Mail's drafts before sending — and improves
+  the skills and knowledge: for each tab a learned skill *How Gita Press answers: …* and a few learned facts, marked
+  **Learned**. It runs **every week** (choose the day and hour, India time; the first run looks back six months) or
+  **Learn now** over the last week, month, 3 months, year or all sent replies. With **Apply what is learned at once**
+  the learned entries change straight away (each change is a version you can restore); otherwise they wait for
+  approval. Changes to entries Gita Mail pre-filled or someone edited always wait under **Waiting for approval**,
+  shown line by line. Names, addresses, phone, order and tracking numbers and prices are never learned. **Runs** lists
+  each run and what it changed.
+* **Signature and links**: the signature in English and in Hindi (the draft uses the reader's language), the Gita
   Press logo beside it, and the address, phone and email of the reader's branch (or the head office) with the website;
-  a preview shows a sent reply in each language. In any email, **Preview as sent** shows the reply exactly as the reader
-  will see it.
-* **Reply drafts and signature** also holds the **ordering links** (website and Amazon) added to every purchase reply.
+  a preview shows a sent reply in each language; the **ordering links** (website and Amazon) added to every purchase
+  reply. In any email, **Preview as sent** shows the reply exactly as the reader will see it.
 * **Documents**: Payment information, Branch details, Discount structure, Book list with prices, and any other PDF:
   upload, replace, rename, view, delete. They are kept in the database, so the desktop and the cloud server work alike.
+  The four standard ones are **made by Gita Mail from Master data** in the Gita Press style (logo, heading in Hindi and
+  English, head office address, page numbers, the date): bank details with the UPI QR; the head office and every
+  branch; discount and postage slabs with India Post postage abroad for common countries; every book with its code,
+  English and Hindi title, size and current price, and the sets and combos. They are made again by themselves when the
+  Master data changes (and once a day). **Make** (or **Make all from Master data**) makes them now. Upload your own
+  PDF instead and it is kept as it is.
+* **Questions and standing answers**: completeness by group and week by week, open questions by type, answer once for all emails, and the standing answers
+  with how many emails each completed.
+* **Reply targets**: criticality and reply targets for each group and sub-tag.
 * **AI** (admins): Claude, rules only, or as in .env; the model for **reading and sorting emails** (Claude Haiku 5.5)
   and for **writing replies** (Claude Sonnet 5.5); the API key, stored encrypted and never shown again; **Test the
   key and model**. Changes apply at once, without a restart. Settings → AI takes priority over .env
   (ANTHROPIC_API_KEY, ANTHROPIC_MODEL, ANTHROPIC_DRAFT_MODEL).
-* **Skills & Knowledge**: what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
-  reply rules, tone and greeting, order problems, Kalyan, free books, bulk orders); *knowledge* is what Gita Press
-  knows (policies, branches, payment, shipping, Kalyan, links, corrections from Needs review). Everything starts
-  pre-filled. Branches, bank details, postage, discount, Kalyan prices, links and corrections are linked to Master
-  data and Settings: read-only here and always current. Switch any entry on or off, **Edit** it (each change is a
-  version — who and when — and **Versions** can restore an earlier one), or **Enhance with Claude**: Claude proposes a
-  change shown line by line, and nothing changes until you **Approve**. Every email Claude reads and every reply it
-  writes uses the entries that are on. The fixed rules (exact free-books wording, no quotations, no stock counts,
-  prices only from the book list) are also checked in the program, so editing a skill cannot switch them off.
   **Email is analysed only by Claude.** Until the AI has analysed an email (no AI set up yet, a paused quota, an error)
   it is not shown in Emails at all (no tab, count or question); it appears in its group with a drafted reply once
-  analysed. The rules engine is used only if you choose **Rules only** (or
-  .env says AI_PROVIDER=heuristic). Analysis made earlier by the rules engine was removed and those emails wait for the
-  AI; replies someone had edited were kept. **Analysis by AI** shows how many are waiting, with **Analyse the waiting emails now**.
-* **Emails**: sync window (30/60/90 days) and interval; criticality and reply targets; the facts each group needs; which
-  reason belongs to which group; the Kalyan year start; the Kalyan columns kept.
-* **Pending questions**: completeness by group, the weekly completeness trend, open questions by type, answer once for
-  all emails, and the standing answers with how many emails each completed.
-* **Auto-send**: coming later; it cannot be switched on in this version.
-* **System status → Delete emails** (admin): deletes emails from Gita Mail only (they stay in Gmail), in two parts:
-  **emails analysed by the AI**, **emails not analysed by the AI** (analysed by the rules engine earlier, or still
-  waiting), or both. A backup is taken first. Optionally the mailboxes are read again so the deleted emails come back
-  and are analysed by the AI afresh. Nothing else is deleted: master data, stock, tracking, customers and settings stay.
+  analysed. The rules engine is used only if you choose **Rules only** (or .env says AI_PROVIDER=heuristic).
+  **Analysis by AI** shows how many are waiting, with **Analyse the waiting emails now**.
+
+**System**
+* **Organisation**: the name, internal email domains, reply SLA and health window, newsletters, and **Data
+  protection** (redact card, bank, ID and password details before AI analysis; how long email text is kept). How the
+  system is secured is described in Help → Security and privacy.
+* **Mailboxes**: connect and reconnect Gmail and Outlook mailboxes.
+* **Reading mail**: sync window (30/60/90 days) and interval; the Kalyan year start; the Kalyan columns kept.
+* **Users and access**: who can sign in and what they can see.
+* **Status and start again** (admin):
+  * **Start again with Skills & Knowledge**: first learns from all the replies Gita Press sent, then deletes every
+    email from Gita Mail (they stay in Gmail) and reads the mailboxes again, so every email is analysed and answered
+    afresh with the skills and knowledge. Skills & Knowledge (including what was learned and the corrections from
+    Needs review), documents, master data and everything else are kept.
+  * **Delete emails**: deletes emails from Gita Mail only (they stay in Gmail), in two parts: **emails analysed by the
+    AI**, **emails not analysed by the AI**, or both. A backup is taken first. Optionally the mailboxes are read again
+    so the deleted emails come back and are analysed by the AI afresh. Nothing else is deleted.
+* **Audit log**: who changed what and when.
+
+Removed in this version: *Reasons for contacting* (the groups and sub-tags replace them), the *Auto-send* placeholder
+(Gita Mail never sends by itself), the completeness editor, and the information-only cards (now in Help).

@@ -249,16 +249,35 @@ assert.equal(Number(bulkReq.value), 10400);
 
 const it = await get(cIntl.id);
 assert.equal(it.primary_group, 'international');
-assert.ok(it.completeness < 100, 'international shipping not yet known');
-assert.ok(it.open_questions.some((x: any) => x.fact === 'intl_shipping'), 'specific question asked');
+// the country (USA) is read from the email and the weight estimated from the book's size (Large, 400 pages)
+assert.equal(it.completeness, 100, `postage estimated at once: ${JSON.stringify(it.open_questions)}`);
+const estOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
+assert.match(estOut.text, /India Post air parcel to United States of America \(about [\d.]+ kg, incl\. 18% GST; estimated from the book sizes, confirmed at dispatch\)\s+about [\d,]+\.\d\d/, estOut.text);
+assert.match(estOut.text, /Grand total \(about; postage confirmed at dispatch\)\s+about /, 'the total is an estimate too');
 assert.match((await draftOf(cIntl.id)).body, /SWIFT/, 'international payment details include SWIFT');
-// answered once for all emails (a standing answer) → complete
-await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'intl_shipping','International shipping','By air mail, ₹1,200 per 2 kg') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
+// a book with neither a weight nor a size: the parcel weight is asked
+await q("update book_titles set size_en=null where org_id=$1 and code='9901'", [orgId]);
+await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
+await enrichPending(orgId, Date.now() + 60_000);
+assert.ok((await get(cIntl.id)).open_questions.some((x: any) => x.key === 'parcel_weight'), 'no size or weight: the parcel weight is asked');
+await q("update book_titles set size_en='Large' where org_id=$1 and code='9901'", [orgId]);
+await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'kalyan_modes','Kalyan dispatch modes','Ordinary post or registered post') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
+// India Post air parcel postage, from the reader's country and the book weights, with 18% GST
+await q(`update conversations set answers = coalesce(answers,'{}'::jsonb) || '{"country":"USA"}'::jsonb where id=$1`, [cIntl.id]);
+await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
 await markAllForEnrich(orgId);
 await enrichPending(orgId, Date.now() + 60_000);
 const it2 = await get(cIntl.id);
-assert.equal(it2.completeness, 100, 'standing answer lifts completeness');
-assert.match((await draftOf(cIntl.id)).body, /₹1,200 per 2 kg/);
+assert.equal(it2.completeness, 100, `postage worked out: ${JSON.stringify(it2.open_questions)}`);
+const intlOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
+// 2 × 450 g + 200 g packing = 1,100 g to the USA: 955 + 4 × 175 = 1,655 + 18% GST = 1,952.90
+assert.match(intlOut.text, /India Post air parcel to United States of America \(1\.1 kg, incl\. 18% GST\)\s+1,952\.90/, intlOut.text);
+assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,852\.90/, 'books 900 + postage');
+// the parcel weight can be answered on the email instead
+await q(`update conversations set answers = answers || '{"parcel_weight":"2.1 kg"}'::jsonb where id=$1`, [cIntl.id]);
+await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
+await enrichPending(orgId, Date.now() + 60_000);
+assert.match((await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body)).text, /2\.1 kg/);
 
 const nw = await get(cNews.id);
 assert.equal(nw.not_for_reply, true, 'automated mail goes to Not for reply');
@@ -806,7 +825,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	const docs = await call('GET', '/api/documents');
 	assert.deepEqual(docs.data.slice(0, 4).map((d: any) => d.name), ['Payment information', 'Branch details', 'Discount structure', 'Book list with prices'], 'the four standard documents');
 	const pay = docs.data.find((d: any) => d.key === 'payment');
-	assert.equal(pay.has_file, false);
+	assert.equal(pay.has_file, true, 'made from Master data the first time'); assert.equal(pay.generated, true);
 	const pdfB64 = Buffer.from('%PDF-1.4\n% payment details\n').toString('base64');
 	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'notes.txt', data: Buffer.from('hello').toString('base64') })).status, 400, 'only PDFs');
 	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'Gita Press payment.pdf', type: 'application/pdf', data: pdfB64 })).status, 200);
@@ -815,6 +834,8 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.equal(extra.status, 200);
 	const conv = (await one<any>(`select d.conversation_id from reply_drafts d join conversations c on c.id=d.conversation_id where d.org_id=$1 and d.status='draft' and d.body not like '%[[provide:%' and cardinality(d.to_addresses) > 0 order by d.id limit 1`, [orgId])).conversation_id;
 	const branchDoc = docs.data.find((d: any) => d.key === 'branches');
+	await call('DELETE', `/api/documents/${branchDoc.id}`);
+	assert.equal((await call('GET', '/api/documents')).data.find((d: any) => d.key === 'branches').has_file, false, 'a deleted PDF is not made again by itself');
 	assert.equal((await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [branchDoc.id] })).status, 400, 'a document without a PDF cannot be attached');
 	const att = await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id, extra.data.id] });
 	assert.equal(att.status, 200); assert.deepEqual(att.data.attachments.map((a: any) => a.name), ['Payment information (bank and UPI)', 'Kalyan subscription form']);
@@ -852,6 +873,176 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	await call('DELETE', `/api/documents/${pay.id}`);
 	const payAfter = (await call('GET', '/api/documents')).data.find((d: any) => d.key === 'payment');
 	assert.equal(payAfter.has_file, false); assert.equal(payAfter.name, 'Payment information (bank and UPI)');
+
+	// the four documents made from Master data in the Gita Press style
+	const made = await call('POST', '/api/documents/generate', {});
+	assert.equal(made.status, 200); assert.equal(made.data.made.length, 4);
+	const all4 = (await call('GET', '/api/documents')).data.filter((d: any) => d.key);
+	assert.ok(all4.every((d: any) => d.has_file && d.generated), 'all four made');
+	const payPdf = await handle(new Request(`http://x/api/documents/${payAfter.id}/file`, { headers: { authorization: `Bearer ${token}` } }));
+	const bytes = Buffer.from(await payPdf.arrayBuffer());
+	assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+	const { makeStandardPdf } = await import('../server/email/docgen');
+	assert.ok((await makeStandardPdf(orgId, 'booklist')).length > 1000);
+	assert.equal((await call('POST', '/api/documents/generate', { key: 'kalyan' })).status, 400, 'only the four');
+	// Master data changes → the made document is made again; an uploaded PDF is never replaced
+	const before = (await one<any>(`select generated_at from documents where org_id=$1 and key='discount'`, [orgId])).generated_at;
+	const { refreshGenerated } = await import('../server/email/docgen');
+	await new Promise((r) => setTimeout(r, 20));
+	await refreshGenerated(orgId, ['discount']);
+	assert.ok((await one<any>(`select generated_at from documents where org_id=$1 and key='discount'`, [orgId])).generated_at > before, 'made again');
+	const disc = all4.find((d: any) => d.key === 'discount');
+	await call('PUT', `/api/documents/${disc.id}`, { fileName: 'our-discount.pdf', data: pdfB64 });
+	assert.equal((await one<any>(`select generated from documents where id=$1`, [disc.id])).generated, false, 'an upload replaces the made one');
+	await refreshGenerated(orgId, ['discount']);
+	assert.equal((await one<any>(`select filename from documents where id=$1`, [disc.id])).filename, 'our-discount.pdf', 'and is not replaced by Master data changes');
+}
+
+// ── from the Gita Press operations skills: sets as one line, price change log first, India Post, skills loaded ──
+{
+	const { ensureSkillData, forgetLoaded } = await import('../server/master/skillData');
+	forgetLoaded(orgId); await ensureSkillData(orgId);
+	const ops = await call('GET', '/api/master/ops');
+	assert.equal(ops.status, 200);
+	assert.equal(ops.data.sets.filter((x: any) => x.source === 'combo').length, 55, 'the 55 sets and combos from the skill');
+	assert.ok(ops.data.priceChanges.rows > 500, 'the price change log'); assert.ok(ops.data.tariff.countries >= 219, 'India Post tariff');
+	const cb48 = ops.data.sets.find((x: any) => x.code === 'CB048');
+	assert.deepEqual([cb48.codes, cb48.copies], [['787'], 3], 'a pack of 3 copies');
+	// a set made of test books, priced as the sum, one line, available only when every book is
+	await q(`insert into book_sets (org_id, set_code, codes, copies, kind, title_en, title_hi, source) values ($1,'CB990',$2,1,'Multi-volume set','Test Set – 2 Volumes','परीक्षा सेट','combo') on conflict (org_id, set_code) do update set codes=excluded.codes`, [orgId, ['9901', '9902']]);
+	await q(`insert into book_sets (org_id, set_code, codes, copies, kind, title_en, source) values ($1,'CB991',$2,3,'Quantity pack','Test pack of 3','combo') on conflict (org_id, set_code) do update set codes=excluded.codes, copies=3`, [orgId, ['9902']]);
+	const st = await priceTable(orgId, [{ code: 'CB990', qty: 2, qty_stated: true }, { code: 'cb991', qty: 1, qty_stated: true }, { code: '9903', qty: 1, qty_stated: true }], { kind: 'retail' });
+	assert.equal(st.lines.length, 3, 'each set is one line');
+	assert.equal(st.lines[0].unit, 450 + 80, 'set price = sum of its books'); assert.deepEqual(st.lines[0].parts!.map((x) => x.code), ['9901', '9902']);
+	assert.equal(st.lines[0].available, true); assert.equal(st.lines[1].unit, 240, 'pack of 3 = 3 × the book');
+	const txt = tableText(st, false);
+	assert.match(txt, /Test Set – 2 Volumes \(code CB990\)\s+2\s+530\.00\s+1,060\.00\n\s+Books: 9901 .*; 9902 /, txt);
+	assert.match(txt, /3 copies of .*\(9902\)/);
+	// a set is unavailable when one of its books is out
+	await q(`insert into book_sets (org_id, set_code, codes, copies, source) values ($1,'CB992',$2,1,'combo') on conflict (org_id, set_code) do update set codes=excluded.codes`, [orgId, ['9901', '9903']]);
+	assert.equal((await priceTable(orgId, [{ code: 'CB992', qty: 1, qty_stated: true }], { kind: 'retail' })).lines[0].available, false, 'not available: book 9903 is out of stock');
+	// the price change log wins over the Suchi
+	await q(`insert into price_changes (org_id, code, changed_on, name, prev, cur) values ($1,'9902','2026-11-01','Test Bhajan Sangrah',80,95) on conflict do nothing`, [orgId]);
+	const pc = await priceTable(orgId, [{ code: '9902', qty: 1, qty_stated: true }], { kind: 'retail' });
+	assert.equal(pc.lines[0].unit, 95); assert.equal(pc.lines[0].priceFrom, 'price change log');
+	await q(`delete from price_changes where org_id=$1 and code='9902'`, [orgId]);
+	assert.equal((await call('GET', '/api/books/search?q=CB990')).data[0].code, 'CB990', 'sets can be added to the price table by code');
+	// postage calculator and uploads
+	const pst = await call('GET', '/api/master/ops/postage?country=UK&grams=1200');
+	assert.equal(pst.data.country, 'Great Britain'); assert.equal(pst.data.net, 1470 + 4 * 125); assert.equal(pst.data.total, Math.round((1470 + 500) * 1.18 * 100) / 100);
+	const big = await call('GET', '/api/master/ops/postage?country=Nepal&grams=25000');
+	assert.equal(big.data.parcels, 2, 'over 20 kg goes as two parcels');
+	const { countryInText } = await import('../server/email/postage');
+	assert.equal(countryInText('Books to USA\nPlease send 2 copies'), 'USA', 'the country named in the email is used for the postage');
+	assert.equal(countryInText('I live in Dubai'), 'UAE');
+	assert.equal(countryInText('Sent from London, family in Canada'), null, 'two countries: ask instead of guessing');
+	assert.equal(countryInText('Jordan wants Gita'), null);
+	const { writeXlsx } = await import('../server/xlsx');
+	const b64 = (sheets: any) => Buffer.from(writeXlsx(sheets)).toString('base64');
+	const w = await call('POST', '/api/master/ops/weights/upload', { fileName: 'w.xlsx', data: b64([{ name: 'Sheet1', header: ['Book code', 'Book weight (g)'], rows: [['9902', 210]] }]) });
+	assert.equal(w.data.books, 1); assert.equal((await one<any>(`select weight_g from book_titles where org_id=$1 and code='9902'`, [orgId])).weight_g, 210);
+	const pcu = await call('POST', '/api/master/ops/price-changes/upload', { fileName: 'p.xlsx', data: b64([{ name: 'From March 1, 2026', header: ['Date', 'Code No.', 'Book Name', 'Previous Price', 'Current Price'], rows: [['15-11-2026', '9901', 'Test', 450, 460]] }]) });
+	assert.equal(pcu.data.rows, 1);
+	assert.equal((await priceTable(orgId, [{ code: '9901', qty: 1, qty_stated: true }], { kind: 'retail' })).lines[0].unit, 460, 'an uploaded change is used at once');
+	await q(`delete from price_changes where org_id=$1 and code='9901'`, [orgId]);
+	assert.equal((await call('POST', '/api/master/ops/tariff/upload', { fileName: 't.xlsx', data: b64([{ name: 'x', header: ['a'], rows: [['b']] }]) })).status, 400, 'a wrong file is refused');
+	// the operations skill is used for every email; the full playbooks are kept, switched off
+	const kb = (await call('GET', '/api/kb')).data.entries;
+	const ops2 = kb.find((e: any) => e.key === 'ops_playbook');
+	assert.ok(ops2.active && ops2.purposes.includes('analysis') && ops2.purposes.includes('compose') && !ops2.groups.length);
+	assert.match(ops2.body, /Emails from Amazon itself/);
+	assert.match(kb.find((e: any) => e.key === 'sets').body, /CB003: .*books 26, 27/, 'the set list is live knowledge');
+	assert.equal(kb.find((e: any) => e.key === 'ref_ops_playbook').active, false); assert.match(kb.find((e: any) => e.key === 'ref_ops_playbook').body, /VC \(Direct Fulfilment\)/);
+	const { knowledgeForPrompt } = await import('../server/kb/context');
+	(await import('../server/kb/kb')).invalidateKb(orgId);
+	const kp = await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'international' });
+	assert.match(kp, /Gita Press operations/); assert.match(kp, /India Post postage abroad/);
+	assert.ok(!/India Post postage abroad/.test(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'kalyan' })), 'India Post knowledge only for international emails');
+	// the Amazon playbook: its relevant part for every email; SKUs read into the price table; old combo codes kept
+	const amz = kb.find((e: any) => e.key === 'amazon_ops');
+	assert.ok(amz.active && !amz.groups.length && amz.purposes.includes('analysis') && amz.purposes.includes('compose'), 'Amazon knowledge for every email');
+	assert.match(amz.body, /8541 catalogue conflict/); assert.match(amz.body, /full cartons/);
+	assert.match(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'retail_order' }), /Amazon \(from the Amazon inventory playbook\)/);
+	assert.ok((await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'international' })).length < 36000, 'nothing is cut off');
+	assert.deepEqual(ops.data.sets.filter((x: any) => x.source === 'legacy').map((x: any) => x.code).slice(0, 2), ['CB036', 'CB037'], 'old Amazon combo codes are recognised');
+	const { matchTitles, parseSku } = await import('../server/email/prices');
+	assert.deepEqual(parseSku('695_pack of 5_PK_5'), { codes: ['695'], pack: 5 }); assert.deepEqual(parseSku('GITAPRESS_1112_D'), { codes: ['1112'], pack: 1 });
+	assert.equal(parseSku('Gita Sadhak Sanjivani'), null); assert.equal(parseSku('1112'), null);
+	const mt = await matchTitles(orgId, [{ title: '', code: 'GITAPRESS_9901_D', qty: 2, qty_stated: true }, { title: '9901-9902_D', code: '', qty: 1, qty_stated: true }, { title: '9902_pack of 3_PK_3', code: '', qty: 2, qty_stated: true }]);
+	assert.deepEqual(mt.items.map((i) => [i.code, i.qty]), [['9901', 2], ['CB990', 1], ['CB991', 2]], `Amazon SKUs → a book, a set, a pack: ${JSON.stringify(mt)}`);
+	// a pack with no set code is that many copies of the book
+	assert.deepEqual((await matchTitles(orgId, [{ title: '9901_pack of 4_PK_4', code: '', qty: 1, qty_stated: true }])).items.map((i) => [i.code, i.qty]), [['9901', 4]]);
+	// the Amazon master playbook: its knowledge for every email, ASINs and ISBNs read into the price table, CB071 learned
+	const amm = kb.find((e: any) => e.key === 'amazon_master');
+	assert.ok(amm.active && !amm.groups.length, 'Amazon master knowledge for every email'); assert.match(amm.body, /Cocoblu/);
+	assert.equal(kb.find((e: any) => e.key === 'ref_amazon_master').active, false); assert.match(kb.find((e: any) => e.key === 'ref_amazon_master').body, /T7b\. PO balance/);
+	assert.ok(ops.data.asins.n >= 389, 'ASINs from the playbook');
+	assert.deepEqual(ops.data.sets.find((x: any) => x.code === 'CB071')?.codes, ['987'], 'CB071 = 2 × 987, learned from invoices');
+	const { isbn13to10, asinsIn } = await import('../server/email/prices');
+	assert.equal(isbn13to10('978-81-293-0099-0'), '8129300990');
+	assert.deepEqual(asinsIn('https://www.amazon.in/dp/B0FNLGF2N2?ref=x'), ['B0FNLGF2N2']);
+	await q(`insert into asin_codes (org_id, asin, code, sku, source) values ($1,'B0TEST9901','9901','9901_D1','test'), ($1,'B0TESTPK03','9902','9902_D1_PK_3','test') on conflict (org_id, asin) do update set code=excluded.code, sku=excluded.sku`, [orgId]);
+	const ma = await matchTitles(orgId, [{ title: 'https://www.amazon.in/dp/B0TEST9901', code: '', qty: 1, qty_stated: true }, { title: 'Bhajan pack B0TESTPK03', code: '', qty: 1, qty_stated: true }]);
+	assert.deepEqual(ma.items.map((i) => [i.code, i.qty]), [['9901', 1], ['CB991', 1]], `ASIN → book, ASIN of a pack → the pack set: ${JSON.stringify(ma)}`);
+	const up = await call('POST', '/api/master/ops/asins/upload', { fileName: 'a.xlsx', data: b64([{ name: 'Master', header: ['GP code', 'ASIN'], rows: [['9903', 'B0TEST9903']] }]) });
+	assert.equal(up.data.asins, 1); assert.equal((await one<any>(`select code from asin_codes where org_id=$1 and asin='B0TEST9903'`, [orgId])).code, '9903');
+	// books per carton for bulk orders
+	await q("update book_titles set carton=20 where org_id=$1 and code='9901'", [orgId]);
+	assert.equal((await priceTable(orgId, [{ code: '9901', qty: 45, qty_stated: true }], { kind: 'bulk' })).lines[0].carton, 20);
+	await q(`delete from book_sets where org_id=$1 and set_code in ('CB990','CB991','CB992')`, [orgId]);
+}
+
+// ── book sizes and weights: a range per size, a book placed in it by pages; postage abroad as an estimate ──
+{
+	const { estimateGrams, SIZE_DEFAULTS } = await import('../server/master/sizeWeights');
+	const med = { ...SIZE_DEFAULTS[1], size_hi: null };
+	assert.equal(estimateGrams(med, 16, { lo: 16, hi: 516, median: 128, books: 10 }), 250, 'the thinnest book weighs the bottom of the range');
+	assert.equal(estimateGrams(med, 266, { lo: 16, hi: 516, median: 128, books: 10 }), 630, 'half way by pages: half way in the range (to 10 g)');
+	assert.equal(estimateGrams(med, 2000, { lo: 16, hi: 516, median: 128, books: 10 }), 1000, 'a very thick book weighs the top, not more');
+	assert.equal(estimateGrams(med, null, { lo: 16, hi: 516, median: 128, books: 10 }), 630, 'no pages: the middle');
+	assert.equal(estimateGrams({ ...SIZE_DEFAULTS[4], size_hi: null }, 300), 100, 'Tiny: one weight');
+	assert.equal(estimateGrams(undefined, 100), null);
+	const ops = await call('GET', '/api/master/ops');
+	assert.deepEqual(ops.data.sizes.slice(0, 4).map((r: any) => [r.size, r.from_g, r.to_g]), [['Small', 50, 250], ['Medium', 250, 1000], ['Large', 1000, 3000], ['Jumbo', 3000, 5000]], 'the four sizes as given');
+	assert.deepEqual(ops.data.sizes.slice(4).map((r: any) => r.size), ['Tiny', 'Matchbox', 'Sticker']);
+	assert.equal(ops.data.sizes[0].size_hi, 'पॉकेट');
+	// editable: a bad range is refused; a good one is saved and used at once
+	const rows = ops.data.sizes.map((r: any) => ({ ...r }));
+	rows[2] = { ...rows[2], from_g: 3000, to_g: 1000 };
+	assert.equal((await call('PUT', '/api/master/ops/sizes', { rows })).status, 400, '"from" more than "to" is refused');
+	rows[2] = { ...rows[2], from_g: 1200, to_g: 1200 };
+	const saved = await call('PUT', '/api/master/ops/sizes', { rows });
+	assert.equal(saved.status, 200); assert.equal(saved.data[2].from_g, 1200);
+	await q("update book_titles set weight_g=null where org_id=$1 and code='9901'", [orgId]);
+	const pt = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
+	assert.equal(pt.lines[0].weight, 1200); assert.equal(pt.lines[0].weightFrom, 'size');
+	assert.equal(pt.abroad!.grams, 2600); assert.equal(pt.abroad!.estimated, true);
+	// a book's own weight comes first and is not an estimate
+	await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
+	const pk = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
+	assert.equal(pk.abroad!.grams, 1100, 'the books and 200 g of packing'); assert.equal(pk.abroad!.estimated, false);
+	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,852\.90/);
+	assert.match(tableText(pt, true), /लगभग/, 'the estimate in Hindi');
+	// staff can give the weighed parcel on the email; clearing it goes back to the estimate
+	const cAbroad = await send('kiran.rb@example.com', 'Kiran', 'Books to Canada', 'I live in Toronto, Canada. Please send code 9901 x 2. What is the postage?');
+	await analysePending(orgId, 10);
+	await enrichPending(orgId, Date.now() + 60_000);
+	const intl = await one<any>(`select id, primary_group from conversations where id=$1`, [cAbroad.id]);
+	assert.equal(intl.primary_group, 'international');
+	const pw = await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: 1300 });
+	assert.equal(pw.status, 200); assert.equal(pw.data.abroad.grams, 1300); assert.equal(pw.data.abroad.given, true); assert.equal(pw.data.abroad.estimated, false);
+	assert.equal((await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: -5 })).status, 400);
+	const cl = await call('PUT', `/api/emails/${intl.id}/price-items`, { parcelGrams: null });
+	assert.equal(cl.data.abroad.given, false);
+	// the discount PDF shows the weights by size
+	rows[2] = { ...rows[2], from_g: 1000, to_g: 3000 };
+	await call('PUT', '/api/master/ops/sizes', { rows });
+	const { makeStandardPdf } = await import('../server/email/docgen');
+	const pdfFile = `/tmp/gm-discount-${process.pid}.pdf`;
+	fs.writeFileSync(pdfFile, await makeStandardPdf(orgId, 'discount'));
+	const pdfText = (await import('node:child_process')).execFileSync('pdftotext', ['-layout', pdfFile, '-']).toString();
+	assert.match(pdfText, /Approximate weight of a book, by size/); assert.match(pdfText, /Large.*1 kg – 3 kg/);
+	fs.unlinkSync(pdfFile);
 }
 
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
@@ -1007,6 +1198,103 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	}
 }
 
+// ── learning from sent replies: weekly or now; learned entries, proposals, personal details kept out ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const prompts: string[] = [];
+	let lesson: any = null;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const user = String(body.messages?.[0]?.content || '');
+		if (body.tools?.[0]?.name === 'record_lessons') {
+			prompts.push(user);
+			return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_lessons', input: lesson(user) }], usage: {} }), { status: 200 });
+		}
+		if (body.tools) return claudeAnswer({ category: 'retail_order', confidence: 0.9 });
+		return new Response(JSON.stringify({ content: [{ type: 'text', text: (user.split('item and the {{PRICE_TABLE}} line):\n')[1] || 'ok') }], usage: {} }), { status: 200 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await call('GET', '/api/kb');
+		const retail = await q<any>(`select id, mailbox_id from conversations c join lateral (select mailbox_id from emails e where e.conversation_id=c.id limit 1) m on true where c.org_id=$1 and c.primary_group='retail_order' order by id limit 3`, [orgId]);
+		assert.ok(retail.length >= 2, 'retail threads to learn from');
+		let k = 0;
+		for (const c of retail) {
+			k++;
+			await q(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+				values ($1,$2,$3,$4,'outbound','booksales@gitapress.org','Re: books',$5,$5, now() - interval '1 hour', $4, $4, '[]')`,
+				[orgId, c.mailbox_id, c.id, `learn-out-${k}`, `Dear Sir,\n\nThank you. The book is available; the price is in the table. Postage is extra.\n\nRegards,\nGita Press`]);
+		}
+		await q(`update reply_drafts set status='sent', edited=true, generated_body='Old draft text that staff changed', sent_at=now() - interval '1 hour' where conversation_id=$1`, [retail[0].id]);
+		lesson = () => ({
+			observations: 'Good replies confirm availability and give the price table; some forgot to say postage is extra.',
+			skill: { applies_when: 'A reader asks the price or wants to buy a few books', body: '- Confirm availability in words.\n- Give the price table and say postage is extra.\n- Call 9235400244 for help.\n- Write to asha.rb@gmail.com' },
+			knowledge: [{ name: 'Postage is extra on retail orders', category: 'shipping', body: '- Postage is added to the price of the books.' }],
+			proposals: [{ key: 'tone', body: '- Be warm and brief.\n- Thank the reader first.', why: 'Most replies thank the reader first.' }],
+		});
+		const r1 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.equal(r1.status, 200, JSON.stringify(r1.data));
+		assert.ok(r1.data.replies >= 2); assert.ok(r1.data.created >= 2, r1.data.summary); assert.equal(r1.data.proposed, 1);
+		const pr = prompts.find((x) => /New order — retail/.test(x))!;
+		assert.ok(pr, 'Claude read the retail replies');
+		assert.match(pr, /What staff actually sent \(they edited it\)/, 'staff edits of drafts are the clearest lesson');
+		const learned = await one<any>(`select * from kb_entries where org_id=$1 and key='learned:retail_order'`, [orgId]);
+		assert.equal(learned.source, 'learned'); assert.deepEqual(learned.groups, ['retail_order']);
+		assert.match(learned.body, /postage is extra/); assert.ok(!/9235400244|asha\.rb/.test(learned.body), 'personal details are not learned');
+		assert.match((await one<any>('select note from kb_versions where entry_id=$1 order by version desc limit 1', [learned.id])).note, /Learned from \d+ sent replies/);
+		assert.ok(await one<any>(`select 1 as x from kb_entries where org_id=$1 and key like 'learned-k:%' and category='shipping'`, [orgId]), 'learned knowledge');
+		// the learned skill goes to Claude for retail replies only
+		const { knowledgeForPrompt } = await import('../server/kb/context');
+		const { invalidateKb } = await import('../server/kb/kb');
+		invalidateKb(orgId);
+		assert.match(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'retail_order' }), /How Gita Press answers: New order — retail/);
+		assert.ok(!/How Gita Press answers: New order — retail/.test(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'kalyan' })));
+		// changes to pre-filled entries wait for approval
+		const lr = await call('GET', '/api/kb/learning');
+		const prop = lr.data.proposals.find((x: any) => /Thank the reader first/.test(x.body));
+		assert.ok(prop && prop.diff.some((d: any) => d.type === 'add'), 'shown as a diff');
+		assert.equal(lr.data.runs[0].status, 'done'); assert.ok(lr.data.sent.total >= 2);
+		assert.ok(!/Thank the reader first/.test((await one<any>(`select body from kb_entries where org_id=$1 and key='tone'`, [orgId])).body), 'not applied before approval');
+		assert.equal((await call('POST', `/api/kb/proposals/${prop.id}`, { approve: true })).status, 200);
+		assert.match((await one<any>(`select body from kb_entries where org_id=$1 and key='tone'`, [orgId])).body, /Thank the reader first/, 'applied when approved');
+		// a learned entry someone edited is not overwritten: the next lesson is proposed
+		await call('PUT', `/api/kb/${learned.id}`, { body: `${learned.body}\n- Staff addition.` });
+		lesson = () => ({ observations: 'x', skill: { applies_when: 'x', body: '- A newer lesson.' }, knowledge: [], proposals: [] });
+		const r2 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.ok(r2.data.proposed >= 1); assert.match((await one<any>('select body from kb_entries where id=$1', [learned.id])).body, /Staff addition/);
+		// "apply at once" off: learned changes are proposed too
+		await call('PUT', '/api/kb/learning', { autoApply: false });
+		lesson = () => ({ observations: 'x', skill: { applies_when: 'x', body: '- Another lesson.' }, knowledge: [{ name: 'A new fact', category: 'other', body: '- Something new.' }], proposals: [] });
+		const r3 = await call('POST', '/api/kb/learning/run', { days: 30, wait: true });
+		assert.equal(r3.data.created, 0); assert.ok(r3.data.proposed >= 2);
+		assert.ok(!(await one<any>(`select 1 as x from kb_entries where org_id=$1 and key='learned-k:a-new-fact'`, [orgId])));
+		// weekly: at the chosen day and hour (India time), once a week
+		const ist = new Date(Date.now() + 5.5 * 3600_000);
+		await call('PUT', '/api/kb/learning', { enabled: true, weekday: ist.getUTCDay(), hour: 0, autoApply: true });
+		await q('update kb_learning set last_weekly_at=null where org_id=$1', [orgId]);
+		const { maybeWeeklyLearning } = await import('../server/kb/learn');
+		const runsBefore = (await one<any>('select count(*)::int n from kb_learn_runs where org_id=$1', [orgId])).n;
+		await maybeWeeklyLearning(orgId);
+		await maybeWeeklyLearning(orgId);
+		const weekly = await q<any>(`select * from kb_learn_runs where org_id=$1 and trigger='weekly'`, [orgId]);
+		assert.equal(weekly.length, 1, 'one weekly run'); assert.equal((await one<any>('select count(*)::int n from kb_learn_runs where org_id=$1', [orgId])).n, runsBefore + 1);
+		assert.ok(new Date(weekly[0].period_to).getTime() - new Date(weekly[0].period_from).getTime() <= 8 * 86400_000, 'over the past week');
+		await call('PUT', '/api/kb/learning', { weekday: (ist.getUTCDay() + 1) % 7 });
+		await q('update kb_learning set last_weekly_at=null where org_id=$1', [orgId]);
+		await maybeWeeklyLearning(orgId);
+		assert.equal((await q<any>(`select 1 from kb_learn_runs where org_id=$1 and trigger='weekly'`, [orgId])).length, 1, 'not on another day');
+		assert.equal((await call('PUT', '/api/kb/learning', { enabled: false })).data.enabled, false);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
 // ── Delete emails: AI-analysed, not AI-analysed, or both; nothing else is touched ──
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);
@@ -1036,6 +1324,45 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.ok((await one<any>('select count(*)::int n from standing_answers where org_id=$1', [orgId])).n >= 1, 'standing answers kept');
 	assert.ok((await one<any>('select count(*)::int n from mailboxes where org_id=$1', [orgId])).n >= 1, 'mailboxes kept');
 	assert.equal((await call('GET', '/api/system/reset')).status, 404, 'delete everything is gone');
+}
+
+// ── Start again: learn from the sent replies first, delete every email, keep Skills & Knowledge ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		if (body.tools?.[0]?.name === 'record_lessons') return new Response(JSON.stringify({ content: [{ type: 'tool_use', name: 'record_lessons', input: { observations: 'x', skill: { applies_when: 'Kalyan', body: '- RESTART-LESSON: give the dispatch date.' }, knowledge: [], proposals: [] } }], usage: {} }), { status: 200 });
+		return claudeAnswer({ category: 'kalyan', confidence: 0.9 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		const a = await send('restart1@example.com', 'Hari', 'Kalyan issue', 'My Kalyan issue has not come.');
+		const b2 = await send('restart2@example.com', 'Gopi', 'Kalyan renewal', 'When does my Kalyan end?');
+		await analysePending(orgId, 10);
+		await enrichPending(orgId, Date.now() + 60_000);
+		const mb = (await one<any>('select mailbox_id from emails where conversation_id=$1 limit 1', [a.id])).mailbox_id;
+		for (const [i, c] of [a, b2].entries()) await q(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+			values ($1,$2,$3,$4,'outbound','kalyan@gitapress.org','Re',$5,$5, now(), $4, $4, '[]')`, [orgId, mb, c.id, `restart-out-${i}`, 'The November issue was sent on 5 November by ordinary post.']);
+		const kbBefore = (await one<any>('select count(*)::int n from kb_entries where org_id=$1', [orgId])).n;
+		const corrBefore = (await one<any>('select count(*)::int n from classification_corrections where org_id=$1', [orgId])).n;
+		const pre = await call('GET', '/api/system/delete-emails');
+		assert.ok(pre.data.keep.some((x: string) => /Skills & Knowledge/.test(x)), 'the page says Skills & Knowledge are kept'); assert.equal(pre.data.claude, true);
+		const r = await call('POST', '/api/system/delete-emails', { which: 'both', confirm: 'DELETE', haveBackup: true, learnFirst: true, readAgain: true, sync: false });
+		assert.equal(r.status, 200, JSON.stringify(r.data)); assert.match(r.data.learned, /sent replies read/);
+		assert.equal((await one<any>('select count(*)::int n from emails where org_id=$1', [orgId])).n, 0, 'every email deleted');
+		assert.ok((await one<any>('select count(*)::int n from kb_entries where org_id=$1', [orgId])).n >= kbBefore, 'skills and knowledge kept');
+		assert.match((await one<any>(`select body from kb_entries where org_id=$1 and key='learned:kalyan'`, [orgId])).body, /RESTART-LESSON/, 'and what the deleted replies taught is in them');
+		assert.equal((await one<any>('select count(*)::int n from classification_corrections where org_id=$1', [orgId])).n, corrBefore, 'corrections kept');
+		assert.ok((await one<any>(`select count(*)::int n from documents where org_id=$1`, [orgId])).n >= 4, 'documents kept');
+		assert.equal((await one<any>("select count(*)::int n from mailboxes where org_id=$1 and sync_state <> '{}'::jsonb", [orgId])).n, 0, 'mailboxes read again');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+	}
 }
 
 console.log('All rebuild tests passed');

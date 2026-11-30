@@ -6,8 +6,7 @@ import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, Loader, Modal, PageHead, Segmented, Switch } from '../../components/ui';
-import { EmailRules, PendingQuestions, AutoSend, DeleteEmailsCard } from './EmailSettings';
-import Reasons from './Reasons';
+import { EmailRules, PendingQuestions, DeleteEmailsCard } from './EmailSettings';
 import Mailboxes from './Mailboxes';
 import Users from './Users';
 import Processing from './Processing';
@@ -70,21 +69,27 @@ function ReanalyseCard() {
 }
 
 type Role = 'viewer' | 'analyst' | 'manager' | 'admin';
-const TABS: { v: string; l: string; min: Role }[] = [
-	{ v: 'general', l: 'General', min: 'manager' },
-	{ v: 'replies', l: 'Reply drafts and signature', min: 'manager' },
-	{ v: 'documents', l: 'Documents', min: 'analyst' },
-	{ v: 'ai', l: 'AI', min: 'admin' },
-	{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst' },
-	{ v: 'emails', l: 'Emails', min: 'analyst' },
-	{ v: 'questions', l: 'Pending questions', min: 'analyst' },
-	{ v: 'reasons', l: 'Reasons for contacting', min: 'manager' },
-	{ v: 'autosend', l: 'Auto-send', min: 'analyst' },
-	{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst' },
-	{ v: 'users', l: 'Users and access', min: 'manager' },
-	{ v: 'status', l: 'System status', min: 'analyst' },
-	{ v: 'audit', l: 'Audit log', min: 'admin' },
+/** Two sections: what shapes the replies, and how the system runs. */
+const SECTIONS: { v: 'replies' | 'system'; l: string; d: string; tabs: { v: string; l: string; min: Role }[] }[] = [
+	{ v: 'replies', l: 'Replies', d: 'What Claude knows and follows, what goes into each reply, and how fast replies are due', tabs: [
+		{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst' },
+		{ v: 'replies', l: 'Signature and links', min: 'manager' },
+		{ v: 'documents', l: 'Documents', min: 'analyst' },
+		{ v: 'questions', l: 'Questions and standing answers', min: 'analyst' },
+		{ v: 'targets', l: 'Reply targets', min: 'analyst' },
+		{ v: 'ai', l: 'AI', min: 'admin' },
+	] },
+	{ v: 'system', l: 'System', d: 'Organisation, mailboxes, users, status and the audit log', tabs: [
+		{ v: 'general', l: 'Organisation', min: 'manager' },
+		{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst' },
+		{ v: 'mail', l: 'Reading mail', min: 'analyst' },
+		{ v: 'users', l: 'Users and access', min: 'manager' },
+		{ v: 'status', l: 'Status and start again', min: 'analyst' },
+		{ v: 'audit', l: 'Audit log', min: 'admin' },
+	] },
 ];
+// old tab names → where they are now
+const MOVED: Record<string, string> = { emails: 'targets', reasons: 'kb', autosend: 'replies' };
 
 /** Old addresses (/admin/mailboxes …) open the matching tab, keeping any message in the address. */
 export function SettingsRedirect({ tab, sub }: { tab: string; sub?: string }) {
@@ -95,20 +100,29 @@ export function SettingsRedirect({ tab, sub }: { tab: string; sub?: string }) {
 	return <Navigate to={`/admin/settings?${sp.toString()}`} replace />;
 }
 
-/** Everything an admin sets up, one tab each, so nothing is more than one click deep. */
+/** Settings in two sections, Replies and System, each with a few tabs. */
 export default function Settings() {
 	const { can } = useAuth();
 	const [sp, setSp] = useSearchParams();
-	const tabs = TABS.filter((t) => can(t.min));
 	// master data has its own page now (Admin → Master data)
 	if (['master', 'addresses'].includes(sp.get('tab') || '')) return <Navigate to={`/admin/master?sub=${sp.get('tab') === 'addresses' ? 'locations' : sp.get('sub') || 'books'}`} replace />;
-	const asked = sp.get('tab');
-	const tab = tabs.find((t) => t.v === asked)?.v || tabs[0]?.v;
+	const sections = SECTIONS.map((x) => ({ ...x, tabs: x.tabs.filter((t) => can(t.min)) })).filter((x) => x.tabs.length);
+	const asked = MOVED[sp.get('tab') || ''] || sp.get('tab');
+	const section = sections.find((x) => x.tabs.some((t) => t.v === asked)) || sections.find((x) => x.v === sp.get('section')) || sections[0];
+	const tab = section?.tabs.find((t) => t.v === asked)?.v || section?.tabs[0]?.v;
+	if (!section) return null;
 	return (
 		<>
-			<PageHead kw="Settings" sub="Organisation, reply drafts, email rules and completeness, pending questions, reasons for contacting, auto-send, mailboxes, users, system status and the audit log. Master data has its own page under Admin." />
+			<PageHead kw="Settings" sub="Replies: what Claude knows and follows and what goes into each reply. System: organisation, mailboxes, users and status. Master data (books, prices, sets, postage, branches, bank) has its own page." />
+			<div className="settings-sections mb-16" role="tablist" aria-label="Settings sections">
+				{sections.map((x) => (
+					<button key={x.v} role="tab" aria-selected={x.v === section.v} className={`settings-section ${x.v === section.v ? 'on' : ''}`} onClick={() => setSp({ tab: x.tabs[0].v }, { replace: true })}>
+						<b>{x.l}</b><span>{x.d}</span>
+					</button>
+				))}
+			</div>
 			<div className="mb-16" style={{ overflowX: 'auto' }}>
-				<Segmented value={tab} options={tabs.map(({ v, l }) => ({ v, l }))} onChange={(v) => setSp({ tab: v }, { replace: true })} />
+				<Segmented value={tab} options={section.tabs.map(({ v, l }) => ({ v, l }))} onChange={(v) => setSp({ tab: v }, { replace: true })} />
 			</div>
 			<div className="settings-tab">
 				{tab === 'general' && <OrgSettings part="general" />}
@@ -116,10 +130,9 @@ export default function Settings() {
 				{tab === 'documents' && <Documents />}
 				{tab === 'ai' && <AiSettings />}
 				{tab === 'kb' && <SkillsKnowledge />}
-				{tab === 'emails' && <EmailRules />}
+				{tab === 'targets' && <EmailRules part="targets" />}
+				{tab === 'mail' && <EmailRules part="mail" />}
 				{tab === 'questions' && <PendingQuestions />}
-				{tab === 'autosend' && <AutoSend />}
-				{tab === 'reasons' && <Reasons />}
 				{tab === 'mailboxes' && <Mailboxes />}
 				{tab === 'users' && <Users />}
 				{tab === 'status' && <><SystemStatus /><Processing />{can('admin') && <DeleteEmailsCard />}</>}
@@ -180,7 +193,7 @@ function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 							<span className="hint">Senders on these domains are treated as your staff, so their emails count as replies, not customer messages.</span></div>
 					</div>
 				</Card>
-				<Card title="Analysis and service levels" accent={COLORS.pink}>
+				<Card title="Analysis and health" accent={COLORS.saffron}>
 					<div className="col gap-16">
 						<div className="grid g-2">
 							<div className="field"><label>Reply SLA (hours)</label><input className="input" type="number" disabled={!admin} value={form.slaHours} onChange={(e) => set({ slaHours: Number(e.target.value) })} /></div>
@@ -191,22 +204,12 @@ function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 				</Card>
 			</div>
 			<div className="col gap-16">
-				<Card title="Data protection" accent={COLORS.purple}>
+				<Card title="Data protection" accent={COLORS.maroon} sub="How the system is secured is described in Help → Security and privacy.">
 					<div className="col gap-16">
 						<Switch checked={form.piiRedaction} onChange={(v) => admin && set({ piiRedaction: v })} label="Redact card, bank, ID and password details before AI analysis" />
 						<div className="field"><label>Retain email bodies for (days)</label><input className="input" type="number" disabled={!admin} value={form.retentionDays} onChange={(e) => set({ retentionDays: Number(e.target.value) })} />
 							<span className="hint">After this period the email text is erased; summaries, ratings and metrics are kept. Stock uploads, customer records and reasons for contacting are never erased.</span></div>
 					</div>
-				</Card>
-				<Card title="Security model" accent={COLORS.general}>
-					<ul className="small muted" style={{ margin: 0, paddingLeft: 18, lineHeight: 1.8 }}>
-						<li>Gmail read-only access for analysis; replies are sent only when a person presses Send</li>
-						<li>OAuth refresh tokens encrypted at rest (AES-256-GCM)</li>
-						<li>Signed sessions with server-side revocation and 12-hour expiry</li>
-						<li>Role-based access with optional per-mailbox restriction</li>
-						<li>Audit log of sign-ins, views, exports and configuration changes</li>
-						<li>PII redaction before AI processing; configurable data retention</li>
-					</ul>
 				</Card>
 			</div>
 		</div>,

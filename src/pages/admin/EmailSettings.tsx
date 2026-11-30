@@ -1,7 +1,7 @@
 /**
- * Settings for emails: sync window, groups and criticality, SLA, the facts a complete reply needs, which reason
- * belongs to which group, the Kalyan year; Pending questions with the completeness summary and weekly trend;
- * Auto-send (defined for later, cannot be switched on); and "Delete emails" (AI-analysed, not AI-analysed, or both).
+ * Settings for emails: reading mail and the Kalyan year (System → Mail), criticality and reply-time targets
+ * (Replies → Reply targets); Pending questions with the completeness summary and weekly trend, and standing
+ * answers; and "Delete emails" / "Start again" (System → Status).
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,7 @@ import { num } from '../../lib/purposes';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export function EmailRules() {
+export function EmailRules({ part }: { part: 'targets' | 'mail' }) {
 	const { can } = useAuth();
 	const toast = useToast();
 	const qc = useQueryClient();
@@ -27,17 +27,16 @@ export function EmailRules() {
 	if (!data || !c) return <Loader />;
 	const m = can('manager');
 	const keyLabel = (k: string) => { const [g, t] = k.split('/'); return `${data.groups.find((x: any) => x.key === g)?.label || g}${t ? ` → ${data.subTags[t] || t}` : ''}`; };
-	const factKeys = Object.keys(data.facts);
 	const rows = data.groups.flatMap((g: any) => [g.key, ...g.subTags.map((t: string) => `${g.key}/${t}`)]);
 	return (
 		<div className="col gap-16">
-			<Card title="Reading mail" sub="How far back mail is read, and how often. Changing the window reads the mailboxes again from that far back on the next sync.">
+			{part === 'mail' && <Card title="Reading mail" sub="How far back mail is read, and how often. Changing the window reads the mailboxes again from that far back on the next sync.">
 				<div className="row wrap gap-16">
 					<label className="small">Sync window <select className="input sm" disabled={!m} value={c.syncDays} onChange={(e) => setC({ ...c, syncDays: Number(e.target.value) })}><option value={30}>30 days</option><option value={60}>60 days</option><option value={90}>90 days</option></select></label>
 					<label className="small">Read mail every <input className="input sm" type="number" min={1} max={60} style={{ width: 70 }} disabled={!m} value={c.syncEveryMinutes} onChange={(e) => setC({ ...c, syncEveryMinutes: Number(e.target.value) })} /> minutes</label>
 				</div>
-			</Card>
-			<Card title="Criticality and reply-time target" sub="Each group or sub-tag starts at a level. An email waiting longer than the target (working days, Monday to Saturday) becomes High; longer than twice the target, Critical. Money taken but books not received is always Critical." flush>
+			</Card>}
+			{part === 'targets' && <Card title="Criticality and reply-time target" sub="Each group or sub-tag starts at a level. An email waiting longer than the target (working days, Monday to Saturday) becomes High; longer than twice the target, Critical. Money taken but books not received is always Critical." flush>
 				<div className="table-wrap"><table className="table">
 					<thead><tr><th>Group / sub-tag</th><th>Starts at</th><th>Reply within (working days)</th></tr></thead>
 					<tbody>{rows.map((k: string) => (
@@ -48,32 +47,12 @@ export function EmailRules() {
 						</tr>
 					))}</tbody>
 				</table></div>
-			</Card>
-			<Card title="Completeness: the facts a complete reply needs" sub="For each group (or sub-tag), the facts Gita Mail looks up. Completeness is the share found; each missing fact becomes a question on the email. A sub-tag without its own list uses the group's." flush>
-				<div className="table-wrap"><table className="table">
-					<thead><tr><th>Group / sub-tag</th><th>Facts needed</th></tr></thead>
-					<tbody>{rows.map((k: string) => (
-						<tr key={k}>
-							<td className="small nowrap" style={{ paddingLeft: k.includes('/') ? 32 : undefined }}>{keyLabel(k)}</td>
-							<td><div className="chips">{factKeys.map((f) => {
-								const own = c.facts[k];
-								const on = (own || []).includes(f);
-								return <button key={f} className={`chip ${on ? 'on' : ''}`} disabled={!m} title={data.facts[f].question} onClick={() => setC({ ...c, facts: { ...c.facts, [k]: on ? own.filter((x: string) => x !== f) : [...(own || []), f] } })}>{data.facts[f].label}</button>;
-							})}{!c.facts[k] && <span className="xs faint">uses the group's list</span>}</div></td>
-						</tr>
-					))}</tbody>
-				</table></div>
-			</Card>
-			<Card title="Reasons for contacting → group" sub="The 22 reasons stay as a second tag on each email. When the analysis cannot tell the group, the reason decides it." flush>
-				<div className="table-wrap"><table className="table"><tbody>{Object.entries(data.reasons).map(([k, l]) => (
-					<tr key={k}><td className="small">{l as string}</td><td><select className="input sm" disabled={!m} value={c.reasonGroup[k] || 'others'} onChange={(e) => setC({ ...c, reasonGroup: { ...c.reasonGroup, [k]: e.target.value } })}>{data.groups.map((g: any) => <option key={g.key} value={g.key}>{g.label}</option>)}</select></td></tr>
-				))}</tbody></table></div>
-			</Card>
-			<Card title="Kalyan customers" sub="The current year for the customer dashboard and 'active this year', and which columns of the complete customer file are kept.">
+			</Card>}
+			{part === 'mail' && <Card title="Kalyan customers" sub="The current year for the customer dashboard and 'active this year', and which columns of the complete customer file are kept.">
 				<label className="small">The year starts in <select className="input sm" disabled={!m} value={c.kalyanYearStartMonth} onChange={(e) => setC({ ...c, kalyanYearStartMonth: Number(e.target.value) })}>{MONTHS.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}</select></label>
 				<div className="field mt-8"><label>Columns kept from the complete customer file (one per line)</label><textarea className="input" rows={6} disabled={!m} value={c.kalyanMasterFields.join('\n')} onChange={(e) => setC({ ...c, kalyanMasterFields: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /><span className="hint">Add a column name from the file to keep it. The default list drops internal columns such as CREATEDBY and MODIFIEDBY.</span></div>
-			</Card>
-			{m && <div><button className="btn primary" disabled={save.isPending} onClick={() => save.mutate()}><MdSave /> Save email settings</button></div>}
+			</Card>}
+			{m && <div><button className="btn primary" disabled={save.isPending} onClick={() => save.mutate()}><MdSave /> Save</button></div>}
 		</div>
 	);
 }
@@ -132,18 +111,6 @@ export function PendingQuestions() {
 	);
 }
 
-export function AutoSend() {
-	const { data } = useQuery({ queryKey: ['settings-email'], queryFn: () => api('/settings/email') });
-	if (!data) return <Loader />;
-	return (
-		<Card title="Auto-send (coming later)" accent={COLORS.amber}
-			sub="When it is ready, admins will choose which groups or sub-tags are sent automatically once a reply is Ready to send. In this version it cannot be switched on: every reply is sent by a person pressing Send, with 30 seconds to undo.">
-			<Switch checked={false} onChange={() => {}} label="Send automatically (not available yet)" />
-			<div className="mt-16 small faint">Groups that could be sent automatically later:</div>
-			<div className="chips mt-8">{data.groups.map((g: any) => <span key={g.key} className="chip" aria-disabled="true">{g.label}</span>)}</div>
-		</Card>
-	);
-}
 
 const WHICH = [
 	{ v: 'ai', l: 'Emails analysed by the AI', d: 'Every email the AI has analysed, with its reply drafts. Replies already sent stay in Gmail.' },
@@ -158,23 +125,27 @@ export function DeleteEmailsCard() {
 	const [open, setOpen] = useState(false);
 	const [which, setWhich] = useState<'ai' | 'not_ai' | 'both'>('not_ai');
 	const [readAgain, setReadAgain] = useState(false);
+	const [learnFirst, setLearnFirst] = useState(true);
 	const [typed, setTyped] = useState('');
 	const [haveBackup, setHaveBackup] = useState(false);
 	const pre = useQuery({ queryKey: ['delete-emails-preview'], queryFn: () => api('/system/delete-emails'), enabled: open });
 	const go = useMutation({
-		mutationFn: () => api('/system/delete-emails', { body: { which, confirm: typed, haveBackup, readAgain } }),
-		onSuccess: (r: any) => { setOpen(false); setTyped(''); qc.invalidateQueries(); toast(`${num(r.emails)} emails in ${num(r.threads)} threads deleted${r.backup ? `; backup saved at ${r.backup}` : ''}${r.readAgain ? '. The mailboxes are being read again.' : ''}`); },
+		mutationFn: () => api('/system/delete-emails', { body: { which, confirm: typed, haveBackup, readAgain, learnFirst: learnFirst && pre.data?.claude } }),
+		onSuccess: (r: any) => { setOpen(false); setTyped(''); qc.invalidateQueries(); toast(`${r.learned ? `Learned first: ${r.learned}. ` : ''}${num(r.emails)} emails in ${num(r.threads)} threads deleted${r.backup ? `; backup saved at ${r.backup}` : ''}${r.readAgain ? '. The mailboxes are being read again and the emails will be analysed with the skills and knowledge.' : ''}`); },
 		onError: (e: any) => toast(e.message, 'error'),
 	});
 	const sum = (k: string) => (k === 'both' ? ['ai', 'not_ai'] : [k]).reduce((a, x) => ({ threads: a.threads + (pre.data?.[x]?.threads || 0), emails: a.emails + (pre.data?.[x]?.emails || 0), replies: a.replies + (pre.data?.[x]?.replies || 0), bulk: a.bulk + (pre.data?.[x]?.bulk || 0) }), { threads: 0, emails: 0, replies: 0, bulk: 0 });
 	const chosen = sum(which);
 	return (
 		<Card title="Delete emails" accent={COLORS.red}
-			sub="Deletes emails from Gita Mail only (they stay in Gmail): the ones the AI analysed, the ones it did not, or both. Nothing else is deleted: master data, stock, tracking, customers, settings and mailboxes are kept. A backup is taken first.">
-			<button className="btn" style={{ color: 'var(--red)' }} onClick={() => setOpen(true)}><MdDeleteForever /> Delete emails…</button>
+			sub="Deletes emails from Gita Mail only (they stay in Gmail): the ones the AI analysed, the ones it did not, or both. Skills & Knowledge are kept, so the emails can be analysed again with everything learned. Nothing else is deleted: master data, stock, tracking, customers, settings and mailboxes are kept. A backup is taken first.">
+			<div className="row gap-8 wrap">
+				<button className="btn" style={{ color: 'var(--red)' }} onClick={() => setOpen(true)}><MdDeleteForever /> Delete emails…</button>
+				<button className="btn" onClick={() => { setWhich('both'); setReadAgain(true); setLearnFirst(true); setOpen(true); }} title="Learn from the sent replies, delete every email, then read the mailboxes again so all emails are analysed afresh with the skills and knowledge">Start again with Skills & Knowledge…</button>
+			</div>
 			{open && (
 				<Modal title="Delete emails" onClose={() => setOpen(false)}
-					footer={<><button className="btn" onClick={() => setOpen(false)}>Cancel</button><button className="btn primary" style={{ background: 'var(--red)' }} disabled={typed !== 'DELETE' || go.isPending || !chosen.threads} onClick={() => go.mutate()}>{go.isPending ? 'Backing up and deleting…' : `Delete ${num(chosen.emails)} emails`}</button></>}>
+					footer={<><button className="btn" onClick={() => setOpen(false)}>Cancel</button><button className="btn primary" style={{ background: 'var(--red)' }} disabled={typed !== 'DELETE' || go.isPending || !chosen.threads} onClick={() => go.mutate()}>{go.isPending ? (learnFirst && pre.data?.claude ? 'Learning, backing up and deleting…' : 'Backing up and deleting…') : `Delete ${num(chosen.emails)} emails`}</button></>}>
 					{!pre.data ? <Loader /> : <>
 						<div className="col gap-8">
 							{WHICH.map((w) => {
@@ -188,7 +159,8 @@ export function DeleteEmailsCard() {
 							})}
 						</div>
 						<div className="small mt-16"><b>Kept:</b> {pre.data.keep.join(' · ')}</div>
-						<label className="small row gap-4 mt-16"><input type="checkbox" checked={readAgain} onChange={(e) => setReadAgain(e.target.checked)} /> Read the mailboxes again afterwards, so the deleted emails come back from Gmail and are analysed by the AI afresh</label>
+						<label className="small row gap-4 mt-16" title={pre.data.claude ? '' : 'Needs Claude (Settings → AI)'}><input type="checkbox" disabled={!pre.data.claude} checked={learnFirst && pre.data.claude} onChange={(e) => setLearnFirst(e.target.checked)} /> First learn from the {num(pre.data.sentReplies)} replies Gita Press sent, so Skills & Knowledge keep what they teach (takes a few minutes){!pre.data.claude ? ' — needs Claude' : ''}</label>
+						<label className="small row gap-4 mt-8"><input type="checkbox" checked={readAgain} onChange={(e) => setReadAgain(e.target.checked)} /> Read the mailboxes again afterwards, so the deleted emails come back from Gmail and are analysed afresh with the skills and knowledge</label>
 						<label className="small row gap-4 mt-8"><input type="checkbox" checked={haveBackup} onChange={(e) => setHaveBackup(e.target.checked)} /> I have a backup (only needed if the automatic backup cannot be made)</label>
 						<div className="field mt-8"><label>Type DELETE to confirm</label><input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} /></div>
 					</>}

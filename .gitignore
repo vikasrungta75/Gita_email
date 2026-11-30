@@ -7,7 +7,7 @@ dist
 scratch/
 
 # Database backups and uploaded keys stay on the machine
-data/
+/data/
 backups/
 *.dump
 service-account*.json

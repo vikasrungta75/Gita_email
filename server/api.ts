@@ -45,6 +45,7 @@ import { registerRebuild } from './routes/rebuild';
 import { registerData } from './routes/data';
 import { registerAi } from './routes/ai';
 import { registerKb } from './routes/kb';
+import { registerOps } from './routes/ops';
 import { printPage } from './print';
 import { runUploads } from './worker';
 import { writeXlsx } from './xlsx';
@@ -1229,6 +1230,7 @@ r.patch('/api/settings', async (ctx) => {
 	invalidateOrg(ctx.user!.orgId);
 	// new ordering links go into every purchase reply not yet edited
 	if (linksChanged) await (await import('./email/enrich')).markAllForEnrich(ctx.user!.orgId);
+	if (JSON.stringify((cur.settings as any).branches || null) !== JSON.stringify((next as any).branches || null)) (await import('./master/values')).refreshDocsFor(ctx.user!.orgId, 'branches');
 	await audit(ctx, 'settings.updated', 'organisation', ctx.user!.orgId, ctx.body);
 	return { success: true };
 });
@@ -1515,6 +1517,7 @@ registerRebuild(r, { kickWorker, kickUploads });
 registerData(r);
 registerAi(r, { kickWorker });
 registerKb(r);
+registerOps(r);
 
 
 // ── Addresses (Settings → Addresses): official Gita Press list, Hindi first, with corrections ──

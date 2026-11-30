@@ -24,7 +24,7 @@ export interface BankDetails {
 export interface DiscountSlab { from: number; to: number | null; pct: number; extraPct?: number }
 export interface Discount { effectiveFrom: string; slabs: DiscountSlab[]; note: string }
 export interface FreightSlab { to: number; postage: number }
-export interface Freight { slabs: FreightSlab[]; freeAbove: number | null; international: string; note: string }
+export interface Freight { slabs: FreightSlab[]; freeAbove: number | null; international: string; note: string; intlGstPct: number; packingGrams: number }
 export interface KalyanPrices { prices: Record<string, number | null>; note: string }
 
 export const DEFAULTS = {
@@ -61,6 +61,9 @@ export const DEFAULTS = {
 		],
 		freeAbove: 1000,
 		international: '',
+		// postage abroad: India Post air parcel tariff (Master data → India Post tariff) + GST; packing added to the books' weight
+		intlGstPct: 18,
+		packingGrams: 200,
 		note: 'Postage within India by book value before discount. Above ₹1,000 postage is free.',
 	} as Freight,
 	kalyan_prices: { prices: { '1Y': null, FY: null, LM: null }, note: 'Kalyan subscription prices used in replies to new subscription requests.' } as KalyanPrices,
@@ -124,7 +127,10 @@ export function validate(key: MasterKey, input: any): any {
 			.sort((a: FreightSlab, b: FreightSlab) => a.to - b.to);
 		if (!slabs.length) throw new HttpError(400, 'Add at least one postage slab');
 		const freeAbove = input.freeAbove === null || input.freeAbove === '' || input.freeAbove === undefined ? null : num(input.freeAbove, 'Free postage above');
-		return { slabs, freeAbove, international: text(input.international, 400), note: text(input.note, 400) };
+		const gst = input.intlGstPct === undefined || input.intlGstPct === '' ? 18 : num(input.intlGstPct, 'GST on postage abroad');
+		if (gst > 50) throw new HttpError(400, 'GST on postage abroad looks wrong (over 50%)');
+		const packing = input.packingGrams === undefined || input.packingGrams === '' ? 200 : num(input.packingGrams, 'Packing weight');
+		return { slabs, freeAbove, international: text(input.international, 400), note: text(input.note, 400), intlGstPct: gst, packingGrams: Math.round(packing) };
 	}
 	const prices: Record<string, number | null> = {};
 	for (const [k, v] of Object.entries(input.prices || {})) prices[text(k, 10).toUpperCase()] = v === null || v === '' ? null : num(v, `Price for ${k}`);
@@ -141,6 +147,7 @@ export async function saveMaster(orgId: number, userId: number | null, key: Mast
 	);
 	await q('insert into master_history (org_id, key, value, changed_by) values ($1,$2,$3,$4)', [orgId, key, JSON.stringify(value), userId]);
 	cache.delete(`${orgId}:${key}`);
+	refreshDocsFor(orgId, key);
 	return value;
 }
 
@@ -159,6 +166,12 @@ export async function saveBankQr(orgId: number, fileName: string, type: string, 
 		 on conflict (org_id, key) do update set file_name=excluded.file_name, content_type=excluded.content_type, bytes=excluded.bytes, updated_at=now()`,
 		[orgId, fileName.slice(0, 200), type, Buffer.from(bytes)],
 	);
+	refreshDocsFor(orgId, 'bank_qr');
+}
+
+/** The documents Gita Mail made from this data are made again (in the background; uploaded PDFs are not touched). */
+export function refreshDocsFor(orgId: number, key: string) {
+	import('../email/docgen').then((d) => (d.DOCS_FOR_MASTER[key] ? d.refreshGenerated(orgId, d.DOCS_FOR_MASTER[key]) : 0)).catch((e) => console.error('[documents]', e.message));
 }
 
 // ── The rules themselves ────────────────────────────────────────────────────

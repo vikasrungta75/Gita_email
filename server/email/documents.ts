@@ -23,7 +23,7 @@ export async function ensureStandardDocuments(orgId: number) {
 
 export async function listDocuments(orgId: number) {
 	await ensureStandardDocuments(orgId);
-	return q<any>(`select id, key, name, description, filename, mime, size, (data is not null) as has_file, active, updated_at, updated_by from documents where org_id=$1 order by key is null, id`, [orgId]);
+	return q<any>(`select id, key, name, description, filename, mime, size, (data is not null) as has_file, active, updated_at, updated_by, generated, generated_at from documents where org_id=$1 order by key is null, id`, [orgId]);
 }
 
 /** Names of the documents that can be attached now (for Claude's suggestions). */
@@ -53,7 +53,7 @@ export async function saveDocument(orgId: number, by: string, id: number | null,
 	const cur = await one<any>('select id from documents where id=$1 and org_id=$2', [id, orgId]);
 	if (!cur) throw new HttpError(404, 'Document not found');
 	await q(`update documents set name=coalesce($3,name), description=coalesce($4,description), active=coalesce($5,active),
-	           filename=coalesce($6,filename), mime=coalesce($7,mime), size=coalesce($8,size), data=coalesce($9,data), updated_at=now(), updated_by=$10 where id=$1 and org_id=$2`,
+	           filename=coalesce($6,filename), mime=coalesce($7,mime), size=coalesce($8,size), data=coalesce($9,data), generated = generated and $9::bytea is null, updated_at=now(), updated_by=$10 where id=$1 and org_id=$2`,
 		[id, orgId, name ?? null, b.description !== undefined ? String(b.description).slice(0, 300) : null, b.active ?? null, f?.filename ?? null, f?.mime ?? null, f?.size ?? null, f ? Buffer.from(b.bytes!) : null, by]);
 	return id;
 }
@@ -62,7 +62,7 @@ export async function deleteDocument(orgId: number, id: number) {
 	const d = await one<any>('select key from documents where id=$1 and org_id=$2', [id, orgId]);
 	if (!d) throw new HttpError(404, 'Document not found');
 	// a standard document keeps its name and loses its file; any other document is removed
-	if (d.key) await q('update documents set data=null, filename=null, mime=null, size=null, updated_at=now() where id=$1', [id]);
+	if (d.key) await q('update documents set data=null, filename=null, mime=null, size=null, generated=false, updated_at=now() where id=$1', [id]);
 	else await q('delete from documents where id=$1', [id]);
 	// drafts no longer attach it
 	await q(`update reply_drafts set attachments = coalesce((select jsonb_agg(a) from jsonb_array_elements(attachments) a where not (a->>'kind' = 'document' and (a->>'id')::bigint = $2)), '[]'::jsonb)

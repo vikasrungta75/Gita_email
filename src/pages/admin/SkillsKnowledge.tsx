@@ -5,7 +5,7 @@
  * Settings are read-only here and always current. Switch on/off, edit (every change is a version you can restore),
  * and Enhance with Claude (a proposed change shown as a diff, approved or rejected by a person).
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MdAdd, MdAutoAwesome, MdDelete, MdEdit, MdHistory, MdLink } from 'react-icons/md';
 import { api } from '../../api/client';
@@ -37,7 +37,7 @@ export default function SkillsKnowledge() {
 		<div key={e.id} className={`kb-entry ${e.active ? '' : 'off'}`}>
 			<div className="row-between gap-8">
 				<div className="grow" style={{ minWidth: 0 }}>
-					<b>{e.name}</b>
+					<b>{e.name}</b>{e.source === 'learned' && <span className="badge learned" title="Learned from the replies Gita Press sent">Learned</span>}
 					<div className="xs faint">
 						{e.kind === 'skill' ? <>Applies when: {e.applies_when || 'always'}</> : CAT_LABEL[e.category] || e.category}
 						{e.groups?.length ? <> · tabs: {e.groups.map(groupLabel).join(', ')}</> : null}
@@ -61,6 +61,7 @@ export default function SkillsKnowledge() {
 	const cats = [...new Set(know.map((e: any) => e.category || 'other'))] as string[];
 	return (
 		<div className="col gap-16">
+			<Learning edit={edit} onChanged={refresh} />
 			<Card title="Skills" accent={COLORS.purple}
 				sub="Instructions Claude follows: how to sort emails into tabs and how to write each kind of reply. The fixed rules (exact free-books wording, no quotations, no stock counts, prices only from the book list) are also checked in the code, so a skill can change how replies read but cannot switch those off."
 				actions={edit && <button className="btn sm" onClick={() => setEditing({ kind: 'skill', name: '', applies_when: '', groups: [], purposes: ['compose'], body: '' })}><MdAdd /> New skill</button>}>
@@ -155,5 +156,76 @@ function Enhance({ state, setState, onDone }: { state: any; setState: (s: any) =
 				</div>
 			)}
 		</Modal>
+	);
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const PERIODS = [{ d: 7, l: 'the last week' }, { d: 30, l: 'the last month' }, { d: 90, l: 'the last 3 months' }, { d: 365, l: 'the last year' }, { d: 3650, l: 'all sent replies' }];
+
+/** Learning from the replies Gita Press sent: the weekly schedule, Learn now, past runs and changes waiting for approval. */
+function Learning({ edit, onChanged }: { edit: boolean; onChanged: () => void }) {
+	const toast = useToast();
+	const qc = useQueryClient();
+	const [days, setDays] = useState(30);
+	const { data } = useQuery({ queryKey: ['kb-learning'], queryFn: () => api('/kb/learning'), refetchInterval: (q) => ((q.state.data as any)?.running ? 4000 : false) });
+	const wasRunning = useState<boolean>(false);
+	// when a run finishes, show the new entries
+	useEffect(() => { if (data && wasRunning[0] && !data.running) { wasRunning[1](false); onChanged(); } }, [data?.running]); // eslint-disable-line react-hooks/exhaustive-deps
+	const refresh = () => { qc.invalidateQueries({ queryKey: ['kb-learning'] }); onChanged(); };
+	const save = useMutation({ mutationFn: (b: any) => api('/kb/learning', { method: 'PUT', body: b }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['kb-learning'] }); toast('Saved'); }, onError: (e: any) => toast(e.message, 'error') });
+	const run = useMutation({ mutationFn: () => api('/kb/learning/run', { body: { days } }), onSuccess: () => { wasRunning[1](true); qc.invalidateQueries({ queryKey: ['kb-learning'] }); toast('Learning started: it takes a few minutes'); }, onError: (e: any) => toast(e.message, 'error') });
+	const decide = useMutation({ mutationFn: ({ id, approve }: { id: number; approve: boolean }) => api(`/kb/proposals/${id}`, { body: { approve } }), onSuccess: refresh, onError: (e: any) => toast(e.message, 'error') });
+	if (!data) return <Card title="Learning from sent replies"><Loader /></Card>;
+	const st = data.settings;
+	return (
+		<Card title="Learning from sent replies" accent={COLORS.amber}
+			sub={`Claude reads the replies Gita Press sent — from Gita Mail or typed in Gmail — next to the emails they answered, and the changes staff made to drafts before sending, and improves the skills and knowledge so the next replies are better. ${data.sent.total} sent replies so far, ${data.sent.week} in the last week. Personal details (names, addresses, phone and order numbers) and prices are never learned.`}>
+			{!data.claude && <div className="small mb-8" style={{ color: 'var(--amber)' }}>Learning needs Claude: add its key in Settings → AI.</div>}
+			<div className="row gap-16 wrap">
+				<Switch checked={st.enabled} onChange={(v) => edit && save.mutate({ enabled: v })} label="Every week" />
+				<label className="small row gap-4">on <select className="input sm" style={{ width: 'auto' }} disabled={!edit} value={st.weekday} onChange={(e) => save.mutate({ weekday: Number(e.target.value) })}>{DAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}</select></label>
+				<label className="small row gap-4">at <select className="input sm" style={{ width: 'auto' }} disabled={!edit} value={st.hour} onChange={(e) => save.mutate({ hour: Number(e.target.value) })}>{Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, '0')}:00</option>)}</select> India time, over the past week</label>
+				<Switch checked={st.autoApply} onChange={(v) => edit && save.mutate({ autoApply: v })} label="Apply what is learned at once (otherwise each change waits for approval)" />
+			</div>
+			<div className="xs faint mt-4">Learned entries are marked Learned and can be switched off, edited or restored like any other. Changes to entries Gita Mail pre-filled or someone edited always wait for approval below.{st.lastWeeklyAt ? ` Last weekly run: ${fmtDateTime(st.lastWeeklyAt)}.` : ' The first weekly run looks back further, so it starts from the replies already sent.'}</div>
+			{edit && (
+				<div className="row gap-8 mt-12">
+					<span className="small nowrap">Learn now from</span>
+					<select className="input sm" style={{ width: 'auto' }} value={days} onChange={(e) => setDays(Number(e.target.value))}>{PERIODS.map((p) => <option key={p.d} value={p.d}>{p.l}</option>)}</select>
+					<button className="btn sm primary" disabled={!data.claude || data.running || run.isPending} onClick={() => run.mutate()}><MdAutoAwesome /> {data.running ? 'Learning…' : 'Learn now'}</button>
+				</div>
+			)}
+			{data.proposals.length > 0 && (
+				<div className="mt-16">
+					<div className="small mb-8"><b>Waiting for approval ({data.proposals.length})</b></div>
+					<div className="col gap-8">
+						{data.proposals.map((p: any) => (
+							<div key={p.id} className="kb-entry">
+								<div className="row-between gap-8"><span className="small"><b>{p.current_name || p.name}</b> <span className="xs faint">{p.entry_id ? 'change to an existing entry' : 'new entry'} · {ago(p.created_at)}</span></span>
+									{edit && <span className="row gap-4"><button className="btn sm" disabled={decide.isPending} onClick={() => decide.mutate({ id: p.id, approve: false })}>Reject</button><button className="btn sm primary" disabled={decide.isPending} onClick={() => decide.mutate({ id: p.id, approve: true })}>Approve</button></span>}</div>
+								{p.why && <div className="xs muted mt-4">{p.why}</div>}
+								<details className="mt-4"><summary className="xs">Show the change</summary><pre className="kb-diff">{p.diff.map((d: any, i: number) => <div key={i} className={`d-${d.type}`}>{d.type === 'add' ? '+ ' : d.type === 'del' ? '− ' : '  '}{d.text || ' '}</div>)}</pre></details>
+							</div>
+						))}
+					</div>
+				</div>
+			)}
+			{data.runs.length > 0 && (
+				<div className="mt-16">
+					<div className="small mb-8"><b>Runs</b></div>
+					<div className="table-wrap"><table className="table">
+						<thead><tr><th>When</th><th>How</th><th>Period</th><th>Result</th></tr></thead>
+						<tbody>{data.runs.map((r: any) => (
+							<tr key={r.id}>
+								<td className="xs nowrap">{fmtDateTime(r.started_at)}</td>
+								<td className="xs">{r.trigger === 'weekly' ? 'Weekly' : r.trigger === 'restart' ? 'Before starting again' : `Now (${r.started_by})`}</td>
+								<td className="xs nowrap">{r.period_from ? `${String(r.period_from).slice(0, 10)} – ${String(r.period_to).slice(0, 10)}` : ''}</td>
+								<td className="xs" style={{ color: r.status === 'failed' ? 'var(--red)' : undefined }}>{r.status === 'running' ? 'Running…' : r.summary}</td>
+							</tr>
+						))}</tbody>
+					</table></div>
+				</div>
+			)}
+		</Card>
 	);
 }

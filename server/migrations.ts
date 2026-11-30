@@ -1228,4 +1228,69 @@ create table if not exists kb_versions (
   unique (entry_id, version)
 );
 ` },
+{ id: '024_learning_generated_docs', sql: String.raw`
+-- learning from sent replies: the schedule, each run, and changes waiting for approval
+create table if not exists kb_learning (
+  org_id bigint primary key references organisations(id) on delete cascade,
+  enabled boolean not null default true, weekday int not null default 0, hour int not null default 22,
+  auto_apply boolean not null default true, first_days int not null default 180, last_weekly_at timestamptz
+);
+create table if not exists kb_learn_runs (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  trigger text not null, period_from timestamptz, period_to timestamptz,
+  started_at timestamptz not null default now(), finished_at timestamptz, started_by text,
+  status text not null default 'running', replies int, created int, updated int, proposed int, summary text
+);
+create table if not exists kb_proposals (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  run_id bigint references kb_learn_runs(id) on delete set null,
+  entry_id bigint references kb_entries(id) on delete cascade,
+  new_key text, kind text not null, name text not null, category text, applies_when text, groups text[], purposes text[], body text not null, why text,
+  status text not null default 'pending', decided_by text, decided_at timestamptz, created_at timestamptz not null default now()
+);
+create index if not exists kb_proposals_pending on kb_proposals (org_id) where status='pending';
+-- standard documents made by Gita Mail from Master data (made again when the data changes)
+alter table documents add column if not exists generated boolean not null default false;
+alter table documents add column if not exists generated_at timestamptz;
+` },
+{ id: '025_sets_prices_postage', sql: String.raw`
+-- from the Gita Press operations skill: the set and combo list, the price change log, book weights, India Post tariff
+alter table book_sets add column if not exists copies int not null default 1;
+alter table book_sets add column if not exists kind text;
+alter table book_sets add column if not exists title_en text;
+alter table book_sets add column if not exists title_hi text;
+alter table book_sets add column if not exists source text not null default 'suchi';
+alter table book_titles add column if not exists weight_g int;
+create table if not exists price_changes (
+  org_id bigint not null references organisations(id) on delete cascade,
+  code text not null, changed_on date not null, name text, prev numeric, cur numeric not null,
+  primary key (org_id, code, changed_on)
+);
+create table if not exists intl_postage (
+  org_id bigint not null references organisations(id) on delete cascade,
+  service text not null default 'air_parcel', country text not null, first_slab numeric not null, additional_slab numeric not null, slab_g int not null default 250,
+  updated_at timestamptz not null default now(),
+  primary key (org_id, service, country)
+);
+` },
+{ id: '026_size_weights', sql: String.raw`
+-- what a book of each Suchi size weighs: a range, and where in it a book falls by its pages (for postage abroad)
+create table if not exists size_weights (
+  org_id bigint not null references organisations(id) on delete cascade,
+  size text not null, size_hi text, from_g int not null, to_g int not null,
+  pages_lo int, pages_hi int, sort int not null default 0,
+  updated_at timestamptz not null default now(), updated_by bigint,
+  primary key (org_id, size)
+);
+` },
+{ id: '027_asin_codes', sql: String.raw`
+-- Amazon ASINs → Gita Press codes (from the Amazon master playbook and the book links), to read ASINs in email
+create table if not exists asin_codes (
+  org_id bigint not null references organisations(id) on delete cascade,
+  asin text not null, code text not null, sku text, source text not null default 'amazon master',
+  primary key (org_id, asin)
+);
+` },
 ];

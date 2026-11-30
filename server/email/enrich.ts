@@ -24,7 +24,8 @@ import { getMaster, quoteTotals, bankText, postageFor } from '../master/values';
 import { SIZE_HI } from '../master/suchi';
 import { kalyanYearOf } from '../kalyan/year';
 import { groupFor, type GitaAnalysis } from '../ai/gita';
-import { PRICE_TOKEN, kindFor, matchTitles, priceTable, type PriceItem, type PriceTable } from './prices';
+import { PRICE_TOKEN, kindFor, matchTitles, parseGrams, priceTable, type PriceItem, type PriceTable } from './prices';
+import { countryInText } from './postage';
 import { FREE_BOOKS_EN, FREE_BOOKS_HI, purchaseLinks } from './replyRules';
 import { emailConfig, factsFor, baseLevelFor, workingDaysSince, FACTS, LEVELS, type EmailConfig, type GroupKey, type Level } from './config';
 
@@ -373,7 +374,7 @@ export async function buildReply(c: Ctx): Promise<Built> {
 		const isBulk = c.group === 'bulk_order';
 		const free = c.group === 'retail_order' && c.subTags.includes('free_books');
 		const src = await booksForReply(c);
-		table = await priceTable(c.orgId, src.items, { kind: kindFor(c.group), place: c.place, edited: src.edited, unmatched: src.unmatched });
+		table = await priceTable(c.orgId, src.items, { kind: kindFor(c.group), place: c.answers.country ? { ...c.place, country: c.answers.country } : c.place, edited: src.edited, unmatched: src.unmatched, parcelGrams: parseGrams(c.answers.parcel_weight) });
 		const t = table;
 		put('books', t.lines.length ? t.lines.map((l) => `${l.code} × ${l.qty}`).join(', ') : null, src.edited ? 'the price table' : 'the email', 'books',
 			src.unmatched.length ? `Which book(s)? Not found in the book list: ${src.unmatched.join(', ')}. Type codes with quantities (e.g. 6 x 10), or add them in the price table` : src.uncertain.length ? `Which book(s)? Possible: ${src.uncertain.join(', ')}. Type codes with quantities (e.g. 6 x 10)` : undefined);
@@ -408,8 +409,12 @@ export async function buildReply(c: Ctx): Promise<Built> {
 				if (!intl) put('postage', null, null, 'postage', 'Postage (needs the price of every book first)');
 			}
 			if (intl) {
-				const f = await getMaster(c.orgId, 'freight');
-				parts.push(`${L('International shipping', 'विदेश भेजने का खर्च')}: ${put('intl_shipping', f.international || null, 'Freight charges (master data)')}`);
+				// India Post air parcel postage (with GST) is in the table; what it needs and does not have is asked
+				const ab = t.abroad!;
+				if (ab.postage !== null) put('intl_shipping', `${ab.estimated ? 'about ' : ''}${inr(ab.postage)} (India Post air parcel to ${ab.tariffCountry}, ${ab.estimated ? 'about ' : ''}${ab.grams} g${ab.parcels > 1 ? ` in ${ab.parcels} parcels` : ''}, incl. ${ab.gstPct}% GST${ab.estimated ? '; estimated from the book sizes, confirmed at dispatch' : ''})`, c.answers.parcel_weight ? 'India Post tariff and the parcel weight given' : ab.estimated ? 'India Post tariff and Master data → Book sizes and weights' : 'India Post tariff and book weights');
+				else if (!ab.country) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('country', "Reader's country (for the India Post postage)")}`);
+				else if (!ab.tariffCountry) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${put('intl_shipping', null, null, 'intl_shipping', `India Post postage to ${ab.country} (the country is not in the India Post tariff)`)}`);
+				else parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('parcel_weight', `Parcel weight in grams (books and packing) for postage to ${ab.tariffCountry}${ab.missingWeights.length ? ` — no weight or size in Master data for ${ab.missingWeights.join(', ')}` : ''}`)}`);
 			}
 			if (isBulk) bulk = { items: t.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.unit, available: l.available })), totals: t.missing.length ? null : { bookValue: t.bookValue, discount: t.discount, postage: t.postage, total: t.total } };
 		}
@@ -457,6 +462,7 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 		if (named) place.city = BY_KEY.get(named)?.city || named;
 	}
 	const abroad = isAbroad(place) || /\b(usa|u\.s\.a|united states|uk|united kingdom|canada|australia|nepal|singapore|dubai|uae|germany|new zealand|south africa|mauritius|fiji)\b/i.test(text.slice(0, 4000)) && !/india/i.test(text.slice(0, 300));
+	if (abroad && !place.country && !answers.country) place.country = countryInText(text.slice(0, 4000));
 	const placed = placeEmail(conv, text, cfg, abroad);
 	const auto = conv.group_locked ? { group: conv.primary_group as GroupKey, subTags: conv.sub_tags || [] } : placed;
 	// not for reply: internal, automated and supplier mail, and vendors (staff can move it back)

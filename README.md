@@ -21,8 +21,10 @@ For every email that needs a reply, Gita Mail:
 * lets you attach **standard documents**, give Claude **additional instructions** and **Recompose**, **Send** (30
   seconds to undo) or **Send later**. Nothing is ever sent automatically.
 
-What Claude follows is in **Settings → Skills & Knowledge**: editable skills and knowledge with versions, pre-filled
-from the rules, linked to Master data, and improved with **Enhance with Claude** (you approve each change).
+What Claude follows is in **Settings → Replies → Skills & Knowledge**: editable skills and knowledge with versions,
+pre-filled from the rules and the Gita Press operations, Amazon inventory and Amazon master playbooks (sets and combos,
+price change log, India Post postage abroad estimated from book sizes, Amazon listings, SKUs, ASINs and purchase orders), linked to Master data, improved with **Enhance with Claude** and by learning weekly from the replies Gita Press
+sent (you approve each change).
 
 ## Sections
 
@@ -32,8 +34,8 @@ from the rules, linked to Master data, and improved with **Enhance with Claude**
 | **Customer database** | Kalyan customers only, uploaded only: all customers (the complete file), current-year customers, a dashboard for each (new, renewed, came back, lost, retention, payments, subscriptions, tenure) and **Geo spread**: an India map by state with a year slider, state trends, cities and PIN areas; Excel/CSV downloads |
 | **Stock** | Branch stock and Gorakhpur main/retail/semi-finished: a dashboard, all the data (search, filter and sort any column, download), and uploads with a check summary and history |
 | **Tracking** | Book orders and Kalyan dispatches: dashboards (with maps by state), all the data, and uploads with a check summary and history |
-| **Admin → Master data** | Locations, Others (delivery partners, Kalyan subscription types and dispatch modes, order statuses), bank details, discount, freight, book list (Suchi PDF or Excel), book links, books (combined) |
-| **Settings** | Reply drafts (signature, ordering links), Documents (PDFs to attach), AI (Claude models and key), Skills & Knowledge, Emails (sync window, criticality and SLA, completeness facts, reason → group, Kalyan year), Pending questions (summary and weekly trend), Auto-send (coming later; cannot be switched on), Mailboxes, Users, System status (including Delete emails: AI-analysed, not AI-analysed, or both), Audit log |
+| **Admin → Master data** | Locations, Others (delivery partners, Kalyan subscription types and dispatch modes, order statuses), bank details, discount, freight, book list (Suchi PDF or Excel), book links, books (combined), sets, prices and postage (55 sets and combos, the price change log, book sizes and weights, Amazon ASINs, the India Post air parcel tariff with a calculator) |
+| **Settings** | Two sections. **Replies**: Skills & Knowledge (with learning from sent replies), Signature and links, Documents (made from Master data in the Gita Press style), Questions and standing answers, Reply targets, AI. **System**: Organisation (with data protection), Mailboxes, Reading mail (sync window, Kalyan year and columns), Users and access, Status and start again (Start again with Skills & Knowledge, Delete emails), Audit log |
 | **To decide** | My day and Mail Sage, kept as they were |
 
 See **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**.

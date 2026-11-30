@@ -383,13 +383,13 @@ export async function analyseThread(input: ThreadInput, orgId: number): Promise<
 }
 
 /** Structured extraction with a JSON schema (tool call), for any provider. Returns null when no LLM is configured. */
-export async function extractJson(orgId: number, systemIn: string, prompt: string, schema: object, name = 'record'): Promise<any | null> {
+export async function extractJson(orgId: number, systemIn: string, prompt: string, schema: object, name = 'record', opts: { kind?: 'analysis' | 'draft'; maxTokens?: number; kb?: KnowledgeContext | false } = {}): Promise<any | null> {
 	const provider = aiProvider();
 	if (provider === 'heuristic') return null;
-	const system = await withKnowledge(orgId, systemIn, { purpose: 'analysis' });
-	const model = aiModel();
+	const system = await withKnowledge(orgId, systemIn, opts.kb === undefined ? { purpose: 'analysis' } : opts.kb);
+	const model = aiModel(opts.kind || 'analysis');
 	if (provider === 'anthropic') {
-		const { data, input } = await anthropicToolCall({ model, max_tokens: 1500, system, tools: [{ name, description: 'Record the extracted fields.', input_schema: schema }], messages: [{ role: 'user', content: prompt }] }, name);
+		const { data, input } = await anthropicToolCall({ model, max_tokens: opts.maxTokens || 1500, system, tools: [{ name, description: 'Record the extracted fields.', input_schema: schema }], messages: [{ role: 'user', content: prompt }] }, name);
 		await logUsage(orgId, model, data.usage?.input_tokens, data.usage?.output_tokens, name);
 		return input || null;
 	}

@@ -10,6 +10,7 @@
  * Hindi titles come out cleanly; without it the built-in reader is used, which reads the numbers, sizes, editions and
  * sets correctly but may garble Hindi letters, so the Hindi title from the book links file is preferred for display.
  */
+import { refreshDocsFor } from './values';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -255,10 +256,12 @@ export async function applySuchi(orgId: number, userId: number | null, fileName:
 		await c.query(`update book_titles set in_suchi=false where org_id=$1 and in_suchi and not (code = any($2::text[]))`, [orgId, codes]);
 		const sets = new Map<string, { codes: string[]; volumes: number | null }>();
 		for (const e of entries) if (e.set) sets.set(e.set.setCode, { codes: e.set.codes, volumes: e.set.volumes });
-		await c.query('delete from book_sets where org_id=$1', [orgId]);
-		for (const [setCode, s] of sets) await c.query('insert into book_sets (org_id, set_code, codes, volumes) values ($1,$2,$3,$4)', [orgId, setCode, s.codes, s.volumes]);
+		// the set and combo list (Master data → Sets) is kept; only the sets read from the Suchi are replaced
+		await c.query(`delete from book_sets where org_id=$1 and source='suchi'`, [orgId]);
+		for (const [setCode, s] of sets) await c.query('insert into book_sets (org_id, set_code, codes, volumes) values ($1,$2,$3,$4) on conflict (org_id, set_code) do nothing', [orgId, setCode, s.codes, s.volumes]);
 		await c.query(`insert into master_uploads (org_id, kind, file_name, bytes, summary, uploaded_by) values ($1,'suchi',$2,$3,$4,$5)`, [orgId, fileName.slice(0, 200), Buffer.from(bytes), JSON.stringify(summary), userId]);
 	});
+	refreshDocsFor(orgId, 'books');
 	return summary;
 }
 
