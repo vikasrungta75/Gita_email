@@ -66,24 +66,32 @@ function HowItWorks({ go }: { go: (s: Section) => void }) {
 		<Card title={<h2><span className="kw">How</span> Gita Mail handles an email</h2>} accent={COLORS.pink}>
 			<div className="help-prose">
 				<ol>
-					<li><b>Read.</b> New mail is collected from every connected mailbox every five minutes. Threads are rebuilt across mailboxes and duplicates removed.</li>
-					<li><b>Sort.</b> Claude puts each thread into a group (the heading, such as Kalyan subscriptions) and a subgroup (the subheading, such as Issue not received). <a onClick={() => go('categories')} href="#categories">See all groups and subgroups</a>.</li>
-					<li><b>Rate.</b> Each thread gets a sentiment, urgency and a red, amber or green rating with the reason.</li>
-					<li><b>Draft.</b> When a reply is needed, Claude writes it from the default template for that subgroup, in the language the reader used, and fills in what it can from the email and the <a onClick={() => go('reference')} href="#reference">reference data</a>.</li>
-					<li><b>Check.</b> Anything only the team can know is shown in yellow. Send stays disabled until every yellow item is filled in.</li>
-					<li><b>Send.</b> Pressing Send replies through Gmail, from the mailbox the reader wrote to, in the same Gmail thread.</li>
+					<li><b>Read.</b> New mail is collected from every connected mailbox every few minutes; threads are rebuilt across mailboxes and duplicates removed. The original email is kept as it was sent (tables, Hindi, attachments).</li>
+					<li><b>Sort.</b> Claude reads each email and puts it in a tab: Order status / tracking, Book order issues, Kalyan, New order — bulk, New order — retail / price enquiry, International, Vendor / business, or Others. It also reads the language, the books and quantities asked for, the reader's name and place, and order, tracking and Kalyan numbers. Emails it is not sure about go to <b>Needs review</b>. <a onClick={() => go('categories')} href="#categories">See the tabs</a>.</li>
+					<li><b>Look up.</b> Gita Mail finds the facts in the records: orders and tracking, Kalyan customers, prices (price change log, then the Suchi), availability at Gorakhpur, sets and combos, postage within India or by India Post abroad, bank details and ordering links.</li>
+					<li><b>Write.</b> Claude writes the reply from those facts in the reader's language, following Settings → Replies → Skills & Knowledge. Prices go in a table in the email. Anything only the team can know is shown in yellow, and Send stays disabled until it is filled in.</li>
+					<li><b>Send.</b> A person checks the reply, adds documents if needed, and presses Send (30 seconds to undo). It goes from the mailbox the reader wrote to, in the same thread. Nothing is ever sent automatically.</li>
+					<li><b>Learn.</b> Every week Claude reads the replies Gita Press sent and the changes staff made, and improves the skills and knowledge.</li>
 				</ol>
-				<h3>Making drafts better</h3>
+				<h3>Making replies better</h3>
 				<ul>
-					<li>Edit the <a onClick={() => go('templates')} href="#templates">reply templates</a> so they say exactly what Gita Press would say. Every new draft follows them.</li>
-					<li>Upload the book catalogue, FAQs and policies under <a onClick={() => go('reference')} href="#reference">Reference data</a>. Matching entries are given to Claude for each email, so prices, stock and rules are filled in instead of left yellow.</li>
-					<li>Add standing facts (dispatch times, fees, refund timelines) and the signature in Settings → Reply drafts. Branch addresses are in Settings → Addresses.</li>
-					<li>If a thread is in the wrong group or subgroup, correct it on the thread. Corrections are kept and are not overwritten by later analysis.</li>
+					<li>Correct the tab of an email in Needs review: the correction becomes an example for similar emails.</li>
+					<li>Edit or add skills and knowledge in Settings → Replies → Skills & Knowledge, or use <b>Enhance with Claude</b>.</li>
+					<li>Keep Master data current: the Suchi, the price change log, sets and combos, book weights, branches, bank, discount and postage.</li>
+					<li>Answer a yellow question once for all emails as a standing answer (Settings → Replies → Questions and standing answers).</li>
 				</ul>
-				<h3>Template fields</h3>
+				<h3>Marks in a reply</h3>
 				<ul>
-					<li><span className="fld" style={{ color: 'var(--pink)', fontWeight: 700 }}>{'{{name}}'}</span> the reader's name, <b>{'{{order_ref}}'}</b> the order, VPP or subscriber number, <b>{'{{book}}'}</b> the book mentioned, <b>{'{{signature}}'}</b> the signature from Settings.</li>
-					<li><mark className="ph" style={{ background: '#fff176' }}>{'[[provide: …]]'}</mark> information the team must fill in before sending.</li>
+					<li><span style={{ background: '#DCFCE7', padding: '0 4px', borderRadius: 4 }}>green</span> a fact found in the records; <mark className="ph" style={{ background: '#fff176' }}>{'[[provide: …]]'}</mark> information the team must fill in before sending; {'{{PRICE_TABLE}}'} where the price table goes.</li>
+				</ul>
+				<h3 id="security">Security and privacy</h3>
+				<ul>
+					<li>Gmail is read for analysis; a reply is sent only when a person presses Send.</li>
+					<li>Mailbox tokens and API keys are encrypted at rest (AES-256-GCM) and never shown again.</li>
+					<li>Signed sessions with server-side revocation and a 12-hour expiry; role-based access, optionally limited to certain mailboxes.</li>
+					<li>An audit log of sign-ins, views, exports and every change to settings, skills and knowledge.</li>
+					<li>Card, bank, ID and password details can be redacted before analysis, and email text erased after a set period (Settings → System → Organisation).</li>
+					<li>What is learned from sent replies never keeps names, addresses, phone, order or tracking numbers.</li>
 				</ul>
 			</div>
 		</Card>

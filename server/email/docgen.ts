@@ -18,6 +18,8 @@ import { getMaster, bankQr } from '../master/values';
 import { branches as branchList, HEAD_OFFICE, WEBSITE } from '../branding';
 import { GITAPRESS_LOGO_PNG_BASE64 } from '../assets';
 import { ensureStandardDocuments } from './documents';
+import { effectivePrices } from '../master/effectivePrice';
+import { ensureSkillData } from '../master/skillData';
 
 const FONT = path.resolve('server/static/fonts/NotoSansDevanagari-Regular.ttf');
 const BOLD = path.resolve('server/static/fonts/NotoSansDevanagari-Bold.ttf');
@@ -135,6 +137,7 @@ const today = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', mon
 
 /** Make one standard document from Master data. */
 export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffer> {
+	await ensureSkillData(orgId);
 	const t = TITLES[key];
 	const p = gitaPressDoc(t, today());
 	if (key === 'payment') {
@@ -169,7 +172,7 @@ export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffe
 		const d = await getMaster(orgId, 'discount');
 		const fr = await getMaster(orgId, 'freight');
 		p.heading('थोक ऑर्डर पर छूट', 'Discount on bulk orders');
-		if (d.effectiveFrom) p.para(`Effective from / प्रभावी तिथि: ${d.effectiveFrom}`, { size: 9, color: GREY });
+		if (d.effectiveFrom) p.para(`Effective from / प्रभावी तिथि: ${/^\d{4}-\d{2}-\d{2}$/.test(d.effectiveFrom) ? new Date(d.effectiveFrom).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : d.effectiveFrom}`, { size: 9, color: GREY });
 		p.table([{ h: 'Book value (before discount) / पुस्तकों का मूल्य', w: 60 }, { h: 'Discount / छूट', w: 40, right: true }],
 			d.slabs.map((s) => [`${inr(s.from)}${s.to ? ` – ${inr(s.to)}` : ' and above / एवं अधिक'}`, `${s.pct}%${s.extraPct ? ` + ${s.extraPct}% on the net / शेष पर` : ''}`]));
 		p.heading('डाक व्यय (भारत में)', 'Postage within India');
@@ -179,16 +182,43 @@ export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffe
 			...(fr.freeAbove !== null ? [[`Above / ${inr(fr.freeAbove)} से अधिक`, 'Free / निःशुल्क']] : []),
 		]);
 		if (fr.note) p.para(fr.note, { size: 9, color: GREY });
-		if (fr.international) { p.heading('विदेश भेजने का खर्च', 'Shipping abroad'); p.para(fr.international); p.para('Books are sent abroad only from Gorakhpur. / विदेश में पुस्तकें केवल गोरखपुर से भेजी जाती हैं।', { size: 9, color: GREY }); }
+		// abroad: India Post air parcel, by country and weight, plus GST
+		const tariff = await q<any>(`select country, first_slab::float as f, additional_slab::float as a from intl_postage where org_id=$1 and service='air_parcel' and country = any($2::text[]) order by country`,
+			[orgId, ['United States of America', 'Great Britain', 'Canada', 'Australia', 'New Zealand', 'United Arab Emirates', 'Singapore', 'Nepal', 'Mauritius', 'South Africa', 'Germany', 'Netherlands', 'Fiji', 'Trinidad and Tobago', 'Guyana', 'Suriname']]);
+		if (tariff.length) {
+			const gst = Number(fr.intlGstPct ?? 18);
+			p.heading('विदेश भेजने का डाक व्यय', 'Postage abroad (India Post air parcel)');
+			p.para(`Books are sent abroad only from Gorakhpur, by India Post. Postage depends on the country and the weight of the parcel, and ${gst}% GST is added. A parcel can weigh up to 20 kg. / विदेश में पुस्तकें केवल गोरखपुर से इंडिया पोस्ट द्वारा भेजी जाती हैं।`, { size: 9, color: GREY });
+			const w = (g: number, x: any) => Math.round((x.f + x.a * Math.max(0, Math.ceil((g - 250) / 250))) * (1 + gst / 100));
+			p.table([{ h: 'Country / देश', w: 34 }, { h: 'First 250 g', w: 16, right: true }, { h: 'Each further 250 g', w: 18, right: true }, { h: '1 kg incl. GST', w: 16, right: true }, { h: '5 kg incl. GST', w: 16, right: true }],
+				tariff.map((x) => [x.country, inr(x.f), inr(x.a), inr(w(1000, x)), inr(w(5000, x))]), { size: 8.5 });
+			p.para('Rates for every other country are worked out the same way; please write to us with your country and the books you need. Rates before GST unless stated.', { size: 8.5, color: GREY });
+		} else if (fr.international) { p.heading('विदेश भेजने का खर्च', 'Shipping abroad'); p.para(fr.international); }
 		p.para('Prices are as in the Gita Press book list. Discount and postage are worked out on the value of the books. / मूल्य गीताप्रेस पुस्तक सूची के अनुसार हैं।', { size: 8.5, color: GREY });
 	}
 	if (key === 'booklist') {
-		const rows = await q<any>(`select code, name, coalesce(hindi_title, case when suchi_title ~ '[ऀ-ॿ]' then suchi_title end) as hindi, size_en, coalesce(suchi_price, mrp)::float as price, set_code
-		   from book_titles where org_id=$1 and coalesce(suchi_price, mrp) is not null and coalesce(status,'') not in ('discontinued','inactive')
+		const rows = await q<any>(`select code, name, coalesce(hindi_title, case when suchi_title ~ '[ऀ-ॿ]' then suchi_title end) as hindi, size_en
+		   from book_titles where org_id=$1 and coalesce(status,'') not in ('discontinued','inactive') and (in_suchi or suchi_price is not null or mrp is not null)
 		   order by (substring(code from '^[0-9]+'))::int nulls last, code`, [orgId]);
+		// the current price: the latest price change, then the Suchi, then the price list
+		const prices = await effectivePrices(orgId, rows.map((r) => r.code));
+		for (const r of rows) r.price = prices.get(r.code)?.price ?? null;
+		rows.splice(0, rows.length, ...rows.filter((r) => r.price !== null));
 		p.para(`${rows.length} books. Order by code: write the code and the number of copies. / कोड एवं प्रतियों की संख्या लिखकर मँगाएँ।`, { size: 9, color: GREY });
 		p.table([{ h: 'Code / कोड', w: 9 }, { h: 'Book / पुस्तक', w: 39 }, { h: 'पुस्तक (हिन्दी)', w: 32 }, { h: 'Size', w: 8 }, { h: 'Price / मूल्य', w: 12, right: true }],
 			rows.map((r) => [r.code, r.name || '', r.hindi || '', r.size_en || '', inr(r.price)]), { size: 7.8, zebra: true });
+		// sets and combos, priced as their books
+		const sets = await q<any>(`select set_code, title_en, title_hi, codes, copies from book_sets where org_id=$1 and source='combo' order by (substring(set_code from '[0-9]+'))::int, set_code`, [orgId]);
+		if (sets.length) {
+			const sp = await effectivePrices(orgId, sets.flatMap((x) => [x.set_code, ...x.codes]));
+			p.heading('सेट एवं कॉम्बो', 'Sets and combos');
+			p.table([{ h: 'Code / कोड', w: 9 }, { h: 'Set / सेट', w: 45 }, { h: 'Books / पुस्तकें', w: 32 }, { h: 'Price / मूल्य', w: 14, right: true }],
+				sets.map((x) => {
+					const own = sp.get(x.set_code)?.price;
+					const sum = x.codes.every((c: string) => sp.has(c)) ? x.codes.reduce((a: number, c: string) => a + sp.get(c)!.price * (x.copies || 1), 0) : null;
+					return [x.set_code, `${x.title_en || ''}${x.title_hi ? `\n${x.title_hi}` : ''}`, x.copies > 1 ? `${x.copies} × ${x.codes[0]}` : x.codes.join(', '), inr(own ?? sum)];
+				}), { size: 7.8, zebra: true });
+		}
 		p.para('Prices may change; the price at the time of the order applies. Postage extra as per the postage table. / मूल्य परिवर्तनीय हैं।', { size: 8.5, color: GREY });
 	}
 	return p.finish();
@@ -211,7 +241,7 @@ export async function refreshGenerated(orgId: number, keys: DocKey[] = [...GENER
 }
 
 /** Which documents a Master data key feeds. */
-export const DOCS_FOR_MASTER: Record<string, DocKey[]> = { bank: ['payment'], bank_qr: ['payment'], discount: ['discount'], freight: ['discount'], branches: ['branches'], books: ['booklist'] };
+export const DOCS_FOR_MASTER: Record<string, DocKey[]> = { bank: ['payment'], bank_qr: ['payment'], discount: ['discount'], freight: ['discount'], branches: ['branches'], books: ['booklist'], sets: ['booklist'], tariff: ['discount'] };
 
 /** On first use, make the documents that have no PDF yet (nobody has uploaded one). */
 export async function generateMissing(orgId: number) {

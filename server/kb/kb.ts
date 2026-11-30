@@ -23,16 +23,20 @@ import { branches as branchList, HEAD_OFFICE } from '../branding';
 import { CATEGORY_DEFINITIONS } from '../ai/gita';
 import { FREE_BOOKS_EN, FREE_BOOKS_HI, REPLY_RULES, purchaseLinks } from '../email/replyRules';
 import { GROUPS } from '../email/config';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const readSkill = (f: string) => { try { return fs.readFileSync(path.resolve('server/data/skills', f), 'utf8').replace(/^---[\s\S]*?---\n/, '').trim(); } catch { return ''; } };
 
 export type Kind = 'skill' | 'knowledge';
 export type Purpose = 'analysis' | 'compose';
 export const KNOWLEDGE_CATEGORIES = ['policies', 'branches', 'payment', 'shipping', 'kalyan', 'links', 'corrections', 'other'] as const;
 export const LIVE_SOURCES: Record<string, string> = {
 	branches: 'Master data → Locations', bank: 'Master data → Bank details', freight: 'Master data → Freight charges', discount: 'Master data → Discount details',
-	kalyan_prices: 'Master data → Kalyan prices', links: 'Settings → Reply drafts (ordering links)', corrections: 'Emails → Needs review (corrections)',
+	kalyan_prices: 'Master data → Kalyan prices', links: 'Settings → Reply drafts (ordering links)', corrections: 'Emails → Needs review (corrections)', sets: 'Master data → Sets, prices and postage',
 };
 
-interface Seed { key: string; kind: Kind; category?: string; name: string; applies_when?: string; groups?: string[]; purposes: Purpose[]; body?: string; live?: string }
+interface Seed { key: string; kind: Kind; category?: string; name: string; applies_when?: string; groups?: string[]; purposes: Purpose[]; body?: string; live?: string; active?: boolean }
 
 const TONE = `- Write with warmth and respect, simply and briefly. Readers are devotees, booksellers and institutions.
 - English greeting: "Dear <first name> ji," (or "Dear Sir/Madam," when no name is known). Hindi greeting: "आदरणीय <नाम> जी," (or "आदरणीय महोदय/महोदया,").
@@ -62,6 +66,22 @@ const FREE_BOOKS = `When a reader asks for books free of charge (for distributio
 - Hindi: "${FREE_BOOKS_HI}"
 Then give the prices of the books they named, so they can order them.`;
 
+
+// ── From the Gita Press operations skills (Neel's playbook and the Amazon inventory skill, Nov 2026) ──
+const OPS_PLAYBOOK = `Rules that come from Gita Press operations (Gobind Bhawan Karyalaya, Gorakhpur), for every email:
+- Owner of the rules: Neel (Trustee and General Secretary). If he gives a rule in an email or note that conflicts with these, his rule wins.
+- Sets and combos ("set code", "combo code", "CB code") are one item: a multi-volume set (CB003 = books 26 + 27; 728 = Mahabharat 6 volumes 32–37), a combo of different books (CB001, CB002 of 10 books each) or a pack of copies (CB048 = 3 copies of 787; CB035 = 10 copies of 2153). Offer a set as one item at its price, naming its books. A set is available only when every book in it is.
+- Prices: the latest price in the price change log is the current price; otherwise the Suchi. Never quote an older price the reader saw elsewhere.
+- Availability in replies: "Available" when Gorakhpur (main or retail stock) has the book; never give counts. Amazon stock rules do not apply to readers ordering from Gita Press.
+- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (air parcel per 250 g, plus 18% GST); there is no difference by state or city. A parcel can weigh up to 20 kg; heavier orders go as several parcels. Registration (₹150) is extra if the reader asks for it.
+- Amazon: Gita Press books are also sold on Amazon (Vendor Central, shipped from Gorakhpur, Hyderabad and Kolkata, and Seller Central). A reader may be told the book can also be bought on Amazon using the ordering links; Gita Press cannot change an Amazon order, refund or delivery: the reader should contact Amazon for those.
+- Emails from Amazon itself (purchase orders, Vendor Central or Seller Central notices, listing or upload errors, appointment requests) are operations mail, not reader mail: sort them as Vendor / business and do not draft a reply to a reader.
+- Dates in Indian format (30 Nov 2026). Brief, clear, no recap of steps.`;
+const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international air parcel tariff (219 countries; first 250 g + each further 250 g or part), plus 18% GST, from the book weights (Master data → Sets, prices and postage).
+- Other India Post services exist: ITPS (tracked packet, per 50 g, up to 2–5 kg) and EMS (Speed Post, per 250 g, up to 20–35 kg by country). Offer them only if the reader asks for faster or tracked delivery; staff confirm the rate.
+- Extras (also with GST): registration ₹150 per article; advice of delivery ₹20; insurance on request.
+- Rates are the same for the whole country: never by state, city or ZIP code.`;
+
 export const SEEDS: Seed[] = [
 	{ key: 'categories', kind: 'skill', name: 'Sorting emails into tabs', applies_when: 'Every email Claude reads', purposes: ['analysis'], body: CATEGORY_DEFINITIONS },
 	{ key: 'reply_rules', kind: 'skill', name: 'Reply rules', applies_when: 'Every reply Claude writes', purposes: ['compose'], body: REPLY_RULES },
@@ -82,6 +102,11 @@ export const SEEDS: Seed[] = [
 	{ key: 'kalyan_prices', kind: 'knowledge', category: 'kalyan', name: 'Kalyan subscription prices', purposes: ['compose'], live: 'kalyan_prices' },
 	{ key: 'links', kind: 'knowledge', category: 'links', name: 'Ordering links', purposes: ['compose'], live: 'links' },
 	{ key: 'corrections', kind: 'knowledge', category: 'corrections', name: 'Corrections from Needs review', purposes: ['analysis'], live: 'corrections' },
+	{ key: 'ops_playbook', kind: 'skill', name: 'Gita Press operations (from the ops playbook)', applies_when: 'Every email Claude reads and every reply it writes', purposes: ['analysis', 'compose'], body: OPS_PLAYBOOK },
+	{ key: 'sets', kind: 'knowledge', category: 'other', name: 'Sets and combos', purposes: ['analysis', 'compose'], live: 'sets' },
+	{ key: 'india_post', kind: 'knowledge', category: 'shipping', name: 'India Post postage abroad', purposes: ['compose'], groups: ['international'], body: INDIA_POST },
+	{ key: 'ref_ops_playbook', kind: 'knowledge', category: 'other', name: 'Reference: Gita Press operations playbook (full text)', purposes: ['compose'], body: readSkill('gita-press-ops.md'), active: false },
+	{ key: 'ref_amazon_ops', kind: 'knowledge', category: 'other', name: 'Reference: Amazon inventory operations (full text)', purposes: ['compose'], body: readSkill('gita-press-amazon-inventory-ops.md'), active: false },
 ];
 
 /** Pre-fill an organisation's skills and knowledge (once; entries added later in code are added too). */
@@ -93,11 +118,11 @@ export async function ensureKb(orgId: number) {
 	if (ref) seeds.push({ key: 'reference', kind: 'knowledge', category: 'other', name: 'Reference information (from Settings → Reply drafts)', purposes: ['analysis', 'compose'], body: ref });
 	for (const s of seeds) {
 		if (have.has(s.key)) continue;
-		const r = await one<any>(`insert into kb_entries (org_id, key, kind, category, name, applies_when, groups, purposes, body, live, source, updated_by)
-			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'seed','Gita Mail') on conflict do nothing returning id`,
-			[orgId, s.key, s.kind, s.category || null, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body || null, s.live || null]);
-		if (r && !s.live) await q(`insert into kb_versions (entry_id, version, name, applies_when, groups, purposes, body, active, changed_by, note) values ($1,1,$2,$3,$4,$5,$6,true,'Gita Mail','Pre-filled from the rules in the code')`,
-			[r.id, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body]);
+		const r = await one<any>(`insert into kb_entries (org_id, key, kind, category, name, applies_when, groups, purposes, body, live, source, updated_by, active)
+			values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'seed','Gita Mail',$11) on conflict do nothing returning id`,
+			[orgId, s.key, s.kind, s.category || null, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body || null, s.live || null, s.active !== false]);
+		if (r && !s.live) await q(`insert into kb_versions (entry_id, version, name, applies_when, groups, purposes, body, active, changed_by, note) values ($1,1,$2,$3,$4,$5,$6,$7,'Gita Mail',$8)`,
+			[r.id, s.name, s.applies_when || null, s.groups || [], s.purposes, s.body, s.active !== false, s.key.startsWith('ref_') || s.key === 'ops_playbook' || s.key === 'india_post' ? 'From the Gita Press operations skills' : 'Pre-filled from the rules in the code']);
 	}
 	cache.delete(orgId);
 }
@@ -131,6 +156,10 @@ export async function liveBody(orgId: number, live: string): Promise<string> {
 		case 'links': {
 			const l = purchaseLinks(org.settings as any);
 			return [l.website && `- Website: ${l.website}`, l.amazon && `- Amazon: ${l.amazon}`].filter(Boolean).join('\n') || '- No ordering links set.';
+		}
+		case 'sets': {
+			const rows = await q<any>(`select set_code, title_en, title_hi, codes, copies from book_sets where org_id=$1 and source='combo' order by set_code`, [orgId]);
+			return rows.length ? rows.map((r) => `- ${r.set_code}: ${r.title_en || ''}${r.title_hi ? ` / ${r.title_hi}` : ''} = ${r.copies > 1 ? `${r.copies} copies of ${r.codes[0]}` : `books ${r.codes.join(', ')}`}`).join('\n') : '- No set list yet (Master data → Sets, prices and postage).';
 		}
 		case 'corrections': {
 			const rows = await q<any>('select subject, from_category, to_category, to_sub_tag, note, created_by, created_at from classification_corrections where org_id=$1 and active order by created_at desc limit 30', [orgId]);
@@ -189,7 +218,7 @@ export async function knowledgeForPrompt(orgId: number, ctx: KnowledgeContext): 
 		const body = k.live ? await liveBody(orgId, k.live) : String(k.body || '').trim();
 		if (body) out.push(`## Knowledge (${k.category || 'other'}): ${k.name}\n${body}`);
 	}
-	return out.join('\n\n').slice(0, 16000);
+	return out.join('\n\n').slice(0, 24000);
 }
 
 // ── editing ─────────────────────────────────────────────────────────────────

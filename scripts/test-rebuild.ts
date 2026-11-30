@@ -250,15 +250,25 @@ assert.equal(Number(bulkReq.value), 10400);
 const it = await get(cIntl.id);
 assert.equal(it.primary_group, 'international');
 assert.ok(it.completeness < 100, 'international shipping not yet known');
-assert.ok(it.open_questions.some((x: any) => x.fact === 'intl_shipping'), 'specific question asked');
+assert.ok(it.open_questions.some((x: any) => ['country', 'parcel_weight'].includes(x.key)), `the country or parcel weight is asked: ${JSON.stringify(it.open_questions.map((x: any) => x.key))}`);
 assert.match((await draftOf(cIntl.id)).body, /SWIFT/, 'international payment details include SWIFT');
-// answered once for all emails (a standing answer) → complete
-await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'intl_shipping','International shipping','By air mail, ₹1,200 per 2 kg') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
+await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'kalyan_modes','Kalyan dispatch modes','Ordinary post or registered post') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
+// India Post air parcel postage, from the reader's country and the book weights, with 18% GST
+await q(`update conversations set answers = coalesce(answers,'{}'::jsonb) || '{"country":"USA"}'::jsonb where id=$1`, [cIntl.id]);
+await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
 await markAllForEnrich(orgId);
 await enrichPending(orgId, Date.now() + 60_000);
 const it2 = await get(cIntl.id);
-assert.equal(it2.completeness, 100, 'standing answer lifts completeness');
-assert.match((await draftOf(cIntl.id)).body, /₹1,200 per 2 kg/);
+assert.equal(it2.completeness, 100, `postage worked out: ${JSON.stringify(it2.open_questions)}`);
+const intlOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
+// 2 × 450 g = 900 g to the USA: 955 + 3 × 175 = 1,480 + 18% GST = 1,746.40
+assert.match(intlOut.text, /India Post air parcel to United States of America \(0\.9 kg, incl\. 18% GST\)\s+1,746\.40/, intlOut.text);
+assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,646\.40/, 'books 900 + postage');
+// the parcel weight can be answered on the email instead
+await q(`update conversations set answers = answers || '{"parcel_weight":"2.1 kg"}'::jsonb where id=$1`, [cIntl.id]);
+await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
+await enrichPending(orgId, Date.now() + 60_000);
+assert.match((await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body)).text, /2\.1 kg/);
 
 const nw = await get(cNews.id);
 assert.equal(nw.not_for_reply, true, 'automated mail goes to Not for reply');
@@ -877,6 +887,69 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.equal((await one<any>(`select generated from documents where id=$1`, [disc.id])).generated, false, 'an upload replaces the made one');
 	await refreshGenerated(orgId, ['discount']);
 	assert.equal((await one<any>(`select filename from documents where id=$1`, [disc.id])).filename, 'our-discount.pdf', 'and is not replaced by Master data changes');
+}
+
+// ── from the Gita Press operations skills: sets as one line, price change log first, India Post, skills loaded ──
+{
+	const { ensureSkillData, forgetLoaded } = await import('../server/master/skillData');
+	forgetLoaded(orgId); await ensureSkillData(orgId);
+	const ops = await call('GET', '/api/master/ops');
+	assert.equal(ops.status, 200);
+	assert.equal(ops.data.sets.filter((x: any) => x.source === 'combo').length, 55, 'the 55 sets and combos from the skill');
+	assert.ok(ops.data.priceChanges.rows > 500, 'the price change log'); assert.ok(ops.data.tariff.countries >= 219, 'India Post tariff');
+	const cb48 = ops.data.sets.find((x: any) => x.code === 'CB048');
+	assert.deepEqual([cb48.codes, cb48.copies], [['787'], 3], 'a pack of 3 copies');
+	// a set made of test books, priced as the sum, one line, available only when every book is
+	await q(`insert into book_sets (org_id, set_code, codes, copies, kind, title_en, title_hi, source) values ($1,'CB990',$2,1,'Multi-volume set','Test Set – 2 Volumes','परीक्षा सेट','combo') on conflict (org_id, set_code) do update set codes=excluded.codes`, [orgId, ['9901', '9902']]);
+	await q(`insert into book_sets (org_id, set_code, codes, copies, kind, title_en, source) values ($1,'CB991',$2,3,'Quantity pack','Test pack of 3','combo') on conflict (org_id, set_code) do update set codes=excluded.codes, copies=3`, [orgId, ['9902']]);
+	const st = await priceTable(orgId, [{ code: 'CB990', qty: 2, qty_stated: true }, { code: 'cb991', qty: 1, qty_stated: true }, { code: '9903', qty: 1, qty_stated: true }], { kind: 'retail' });
+	assert.equal(st.lines.length, 3, 'each set is one line');
+	assert.equal(st.lines[0].unit, 450 + 80, 'set price = sum of its books'); assert.deepEqual(st.lines[0].parts!.map((x) => x.code), ['9901', '9902']);
+	assert.equal(st.lines[0].available, true); assert.equal(st.lines[1].unit, 240, 'pack of 3 = 3 × the book');
+	const txt = tableText(st, false);
+	assert.match(txt, /Test Set – 2 Volumes \(code CB990\)\s+2\s+530\.00\s+1,060\.00\n\s+Books: 9901 .*; 9902 /, txt);
+	assert.match(txt, /3 copies of .*\(9902\)/);
+	// a set is unavailable when one of its books is out
+	await q(`insert into book_sets (org_id, set_code, codes, copies, source) values ($1,'CB992',$2,1,'combo') on conflict (org_id, set_code) do update set codes=excluded.codes`, [orgId, ['9901', '9903']]);
+	assert.equal((await priceTable(orgId, [{ code: 'CB992', qty: 1, qty_stated: true }], { kind: 'retail' })).lines[0].available, false, 'not available: book 9903 is out of stock');
+	// the price change log wins over the Suchi
+	await q(`insert into price_changes (org_id, code, changed_on, name, prev, cur) values ($1,'9902','2026-11-01','Test Bhajan Sangrah',80,95) on conflict do nothing`, [orgId]);
+	const pc = await priceTable(orgId, [{ code: '9902', qty: 1, qty_stated: true }], { kind: 'retail' });
+	assert.equal(pc.lines[0].unit, 95); assert.equal(pc.lines[0].priceFrom, 'price change log');
+	await q(`delete from price_changes where org_id=$1 and code='9902'`, [orgId]);
+	assert.equal((await call('GET', '/api/books/search?q=CB990')).data[0].code, 'CB990', 'sets can be added to the price table by code');
+	// postage calculator and uploads
+	const pst = await call('GET', '/api/master/ops/postage?country=UK&grams=1200');
+	assert.equal(pst.data.country, 'Great Britain'); assert.equal(pst.data.net, 1470 + 4 * 125); assert.equal(pst.data.total, Math.round((1470 + 500) * 1.18 * 100) / 100);
+	const big = await call('GET', '/api/master/ops/postage?country=Nepal&grams=25000');
+	assert.equal(big.data.parcels, 2, 'over 20 kg goes as two parcels');
+	const { countryInText } = await import('../server/email/postage');
+	assert.equal(countryInText('Books to USA\nPlease send 2 copies'), 'USA', 'the country named in the email is used for the postage');
+	assert.equal(countryInText('I live in Dubai'), 'UAE');
+	assert.equal(countryInText('Sent from London, family in Canada'), null, 'two countries: ask instead of guessing');
+	assert.equal(countryInText('Jordan wants Gita'), null);
+	const { writeXlsx } = await import('../server/xlsx');
+	const b64 = (sheets: any) => Buffer.from(writeXlsx(sheets)).toString('base64');
+	const w = await call('POST', '/api/master/ops/weights/upload', { fileName: 'w.xlsx', data: b64([{ name: 'Sheet1', header: ['Book code', 'Book weight (g)'], rows: [['9902', 210]] }]) });
+	assert.equal(w.data.books, 1); assert.equal((await one<any>(`select weight_g from book_titles where org_id=$1 and code='9902'`, [orgId])).weight_g, 210);
+	const pcu = await call('POST', '/api/master/ops/price-changes/upload', { fileName: 'p.xlsx', data: b64([{ name: 'From March 1, 2026', header: ['Date', 'Code No.', 'Book Name', 'Previous Price', 'Current Price'], rows: [['15-11-2026', '9901', 'Test', 450, 460]] }]) });
+	assert.equal(pcu.data.rows, 1);
+	assert.equal((await priceTable(orgId, [{ code: '9901', qty: 1, qty_stated: true }], { kind: 'retail' })).lines[0].unit, 460, 'an uploaded change is used at once');
+	await q(`delete from price_changes where org_id=$1 and code='9901'`, [orgId]);
+	assert.equal((await call('POST', '/api/master/ops/tariff/upload', { fileName: 't.xlsx', data: b64([{ name: 'x', header: ['a'], rows: [['b']] }]) })).status, 400, 'a wrong file is refused');
+	// the operations skill is used for every email; the full playbooks are kept, switched off
+	const kb = (await call('GET', '/api/kb')).data.entries;
+	const ops2 = kb.find((e: any) => e.key === 'ops_playbook');
+	assert.ok(ops2.active && ops2.purposes.includes('analysis') && ops2.purposes.includes('compose') && !ops2.groups.length);
+	assert.match(ops2.body, /Emails from Amazon itself/);
+	assert.match(kb.find((e: any) => e.key === 'sets').body, /CB003: .*books 26, 27/, 'the set list is live knowledge');
+	assert.equal(kb.find((e: any) => e.key === 'ref_ops_playbook').active, false); assert.match(kb.find((e: any) => e.key === 'ref_ops_playbook').body, /VC \(Direct Fulfilment\)/);
+	const { knowledgeForPrompt } = await import('../server/kb/context');
+	(await import('../server/kb/kb')).invalidateKb(orgId);
+	const kp = await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'international' });
+	assert.match(kp, /Gita Press operations/); assert.match(kp, /India Post postage abroad/);
+	assert.ok(!/India Post postage abroad/.test(await knowledgeForPrompt(orgId, { purpose: 'compose', group: 'kalyan' })), 'India Post knowledge only for international emails');
+	await q(`delete from book_sets where org_id=$1 and set_code in ('CB990','CB991','CB992')`, [orgId]);
 }
 
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──

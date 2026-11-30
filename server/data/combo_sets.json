@@ -1,0 +1,760 @@
+[
+{
+"code": "86",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "मानस-पीयूष – 7 खण्ड",
+"title_en": "Manas-Peeyush – 7 Volumes",
+"language": "Hindi",
+"books": [
+"87",
+"88",
+"89",
+"90",
+"91",
+"92",
+"93"
+],
+"copies": 1
+},
+{
+"code": "728",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "महाभारत (संस्कृत श्लोक हिन्दी अनुवाद सहित) – 6 खण्ड",
+"title_en": "Mahabharata (Sanskrit Slok Hindi Anuvad Sahit) – 6 Volumes",
+"language": "Hindi",
+"books": [
+"32",
+"33",
+"34",
+"35",
+"36",
+"37"
+],
+"copies": 1
+},
+{
+"code": "2312",
+"suchi_code": null,
+"kind": null,
+"title_hi": "श्रीमद्भागवत महापुराणम श्रीधरी टीका (गुजराती) – 5 खण्ड",
+"title_en": "Srimad Bhagavat Mahapuranam Shridhari Tika (Gujarati) – 5 Volumes",
+"language": "Gujarati",
+"books": [
+"2156",
+"2157",
+"2158",
+"2159",
+"2160"
+],
+"copies": 1
+},
+{
+"code": "2360",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमहाभारतमु (तेलुगु) – 7 खण्ड",
+"title_en": "Sri Mahabharatamu (Telugu) – 7 Volumes",
+"language": "Telugu",
+"books": [
+"2141",
+"2142",
+"2143",
+"2144",
+"2145",
+"2146",
+"2147"
+],
+"copies": 1
+},
+{
+"code": "2390",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "चित्रमय श्रीमद्भागवत महापुराण – 2 खण्ड",
+"title_en": "Chitramay Srimad Bhagavat Mahapurana – 2 Volumes",
+"language": "Hindi",
+"books": [
+"2357",
+"2358"
+],
+"copies": 1
+},
+{
+"code": "CB001",
+"suchi_code": null,
+"kind": "Combo of different books",
+"title_hi": "नित्य पूजा-पाठ सेट – 10 पुस्तकें",
+"title_en": "Nitya Puja-Path Set – 10 Books",
+"language": "Hindi",
+"books": [
+"21",
+"144",
+"292",
+"299",
+"592",
+"1281",
+"1344",
+"1919",
+"2120",
+"2151"
+],
+"copies": 1
+},
+{
+"code": "CB002",
+"suchi_code": null,
+"kind": "Combo of different books",
+"title_hi": "बच्चों के चरित्र-निर्माण की कहानियाँ – 10 पुस्तकें",
+"title_en": "Character Building Stories for Children – 10 Books",
+"language": "Hindi",
+"books": [
+"2071",
+"2067",
+"1448",
+"1449",
+"146",
+"163",
+"164",
+"1450",
+"1979",
+"283"
+],
+"copies": 1
+},
+{
+"code": "CB003",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण (संस्कृत श्लोक हिन्दी व्याख्या सहित) – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapurana (Sanskrit Slok Hindi Vyakhya Sahit) – 2 Volumes",
+"language": "Hindi",
+"books": [
+"26",
+"27"
+],
+"copies": 1
+},
+{
+"code": "CB004",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीशिवपुराण अर्थ सहित – 2 खण्ड",
+"title_en": "Sri Shiv Purana With Meaning – 2 Volumes",
+"language": "Hindi",
+"books": [
+"2223",
+"2224"
+],
+"copies": 1
+},
+{
+"code": "CB005",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्वाल्मीकीय रामायण (संस्कृत श्लोक हिन्दी अनुवाद सहित) – 2 खण्ड",
+"title_en": "Srimad Valmiki Ramayana (Sanskrit Slok Hindi Anuvad Sahit) – 2 Volumes",
+"language": "Hindi",
+"books": [
+"75",
+"76"
+],
+"copies": 1
+},
+{
+"code": "CB006",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्वाल्मीकीय रामायण अर्थ सहित (तेलुगु) – 3 खण्ड",
+"title_en": "Srimad Valmiki Ramayana With Meaning (Telugu) – 3 Volumes",
+"language": "Telugu",
+"books": [
+"1557",
+"1622",
+"1745"
+],
+"copies": 1
+},
+{
+"code": "CB007",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "गीता साधक संजीवनी (अंग्रेजी) – 2 खण्ड",
+"title_en": "Gita Sadhak Sanjivani (English) – 2 Volumes",
+"language": "English",
+"books": [
+"1080",
+"1081"
+],
+"copies": 1
+},
+{
+"code": "CB008",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण (अंग्रेजी) – 2 खण्ड",
+"title_en": "Srimad Bhagavata Mahapurana (English) – 2 Volumes",
+"language": "English",
+"books": [
+"564",
+"565"
+],
+"copies": 1
+},
+{
+"code": "CB009",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराणमु (तेलुगु) – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapuranamu (Telugu) – 2 Volumes",
+"language": "Telugu",
+"books": [
+"1975",
+"1976"
+],
+"copies": 1
+},
+{
+"code": "CB010",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्वाल्मीकीय रामायण (अंग्रेजी) – 2 खण्ड",
+"title_en": "Srimad Valmiki Ramayana (English) – 2 Volumes",
+"language": "English",
+"books": [
+"452",
+"453"
+],
+"copies": 1
+},
+{
+"code": "CB011",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "संक्षिप्त महाभारत (केवल हिन्दी) – 2 खण्ड",
+"title_en": "Sankshipta Mahabharata (Only Hindi) – 2 Volumes",
+"language": "Hindi",
+"books": [
+"39",
+"511"
+],
+"copies": 1
+},
+{
+"code": "CB012",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण अर्थ सहित (गुजराती) – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapurana With Meaning (Gujarati) – 2 Volumes",
+"language": "Gujarati",
+"books": [
+"1552",
+"1553"
+],
+"copies": 1
+},
+{
+"code": "CB013",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "वाल्मीकीय रामायण अर्थ सहित (बँगला) – 2 खण्ड",
+"title_en": "Valmiki Ramayana With Meaning (Bengali) – 2 Volumes",
+"language": "Bengali",
+"books": [
+"2034",
+"2195"
+],
+"copies": 1
+},
+{
+"code": "CB014",
+"suchi_code": null,
+"kind": "Combo of different books",
+"title_hi": "नित्यकर्म-प्रयोग एवं नित्यकर्म-पूजाप्रकाश – 2 पुस्तकें",
+"title_en": "Nitya Karma Prayog & Nitya Karma Puja Prakash – 2 Books",
+"language": "Hindi",
+"books": [
+"139",
+"592"
+],
+"copies": 1
+},
+{
+"code": "CB015",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद् आन्ध्र महाभागवतमु (तेलुगु) – 2 खण्ड",
+"title_en": "Srimad Andhra Mahabhagavatamu (Telugu) – 2 Volumes",
+"language": "Telugu",
+"books": [
+"2038",
+"2039"
+],
+"copies": 1
+},
+{
+"code": "CB016",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "उपनिषद् (शांकरभाष्य) – 7 पुस्तकें",
+"title_en": "Upanishads (Shankarabhashya) – 7 Books",
+"language": "Hindi",
+"books": [
+"69",
+"70",
+"71",
+"72",
+"73",
+"513",
+"578"
+],
+"copies": 1
+},
+{
+"code": "CB017",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत अर्थ सहित (बँगला) – 2 खण्ड",
+"title_en": "Srimad Bhagavat With Meaning (Bengali) – 2 Volumes",
+"language": "Bengali",
+"books": [
+"1577",
+"1744"
+],
+"copies": 1
+},
+{
+"code": "CB018",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "वाल्मीकीय रामायण अर्थ सहित (कन्नड़) – 3 खण्ड",
+"title_en": "Valmiki Ramayana With Meaning (Kannada) – 3 Volumes",
+"language": "Kannada",
+"books": [
+"1964",
+"1965",
+"1969"
+],
+"copies": 1
+},
+{
+"code": "CB019",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "संक्षिप्त महाभारत (बँगला) – 2 खण्ड",
+"title_en": "Sankshipta Mahabharata (Bengali) – 2 Volumes",
+"language": "Bengali",
+"books": [
+"1574",
+"1660"
+],
+"copies": 1
+},
+{
+"code": "CB020",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराणम श्रीधरी टीका (गुजराती) – 5 खण्ड",
+"title_en": "Srimad Bhagavat Mahapuranam Shridhari Tika (Gujarati) – 5 Volumes",
+"language": "Gujarati",
+"books": [
+"2156",
+"2157",
+"2158",
+"2159",
+"2160"
+],
+"copies": 1
+},
+{
+"code": "CB021",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "वाल्मीकीय रामायण (तमिल) – 5 खण्ड",
+"title_en": "Valmiki Ramayana (Tamil) – 5 Volumes",
+"language": "Tamil",
+"books": [
+"1902",
+"1903",
+"1904",
+"1905",
+"1906"
+],
+"copies": 1
+},
+{
+"code": "CB022",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "संक्षिप्त महाभारत (तेलुगु) – 2 खण्ड",
+"title_en": "Sankshipta Mahabharatamu (Telugu) – 2 Volumes",
+"language": "Telugu",
+"books": [
+"979",
+"980"
+],
+"copies": 1
+},
+{
+"code": "CB023",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्वाल्मीकीय रामायण केवल भाषा (कन्नड़) – 2 खण्ड",
+"title_en": "Srimad Valmiki Ramayana Bhasha (Kannada) – 2 Volumes",
+"language": "Kannada",
+"books": [
+"2011",
+"2012"
+],
+"copies": 1
+},
+{
+"code": "CB024",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण अर्थ सहित (मराठी) – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapurana With Meaning (Marathi) – 2 Volumes",
+"language": "Marathi",
+"books": [
+"1678",
+"1735"
+],
+"copies": 1
+},
+{
+"code": "CB025",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत अर्थ सहित (तमिल) – 3 खण्ड",
+"title_en": "Srimad Bhagavat With Meaning (Tamil) – 3 Volumes",
+"language": "Tamil",
+"books": [
+"1966",
+"1967",
+"1968"
+],
+"copies": 1
+},
+{
+"code": "CB026",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "गीता साधक संजीवनी (कन्नड़) – 2 खण्ड",
+"title_en": "Gita Sadhak Sanjivani (Kannada) – 2 Volumes",
+"language": "Kannada",
+"books": [
+"1369",
+"1370"
+],
+"copies": 1
+},
+{
+"code": "CB027",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराणम अर्थ सहित (मलयालम) – 3 खण्ड",
+"title_en": "Srimad Bhagavat Mahapuranam With Meaning (Malayalam) – 3 Volumes",
+"language": "Malayalam",
+"books": [
+"2172",
+"2173",
+"2174"
+],
+"copies": 1
+},
+{
+"code": "CB063",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराणम अर्थ सहित (मलयालम) – 3 खण्ड",
+"title_en": "Srimad Bhagavat Mahapuranam With Meaning (Malayalam) – 3 Volumes",
+"language": "Malayalam",
+"books": [
+"2172",
+"2173",
+"2174"
+],
+"copies": 1
+},
+{
+"code": "CB028",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "वाल्मीकीय रामायण वचनमु (तमिल) – 2 खण्ड",
+"title_en": "Valmiki Ramayana Vachanamu (Tamil) – 2 Volumes",
+"language": "Tamil",
+"books": [
+"1961",
+"1962"
+],
+"copies": 1
+},
+{
+"code": "CB029",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण वचनमु (तमिल) – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapurana Vachanamu (Tamil) – 2 Volumes",
+"language": "Tamil",
+"books": [
+"2192",
+"2193"
+],
+"copies": 1
+},
+{
+"code": "CB030",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "संक्षिप्त महाभारत (गुजराती) – 2 खण्ड",
+"title_en": "Sankshipta Mahabharata (Gujarati) – 2 Volumes",
+"language": "Gujarati",
+"books": [
+"1798",
+"1799"
+],
+"copies": 1
+},
+{
+"code": "CB031",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत अर्थ सहित (कन्नड़) – 2 खण्ड",
+"title_en": "Srimad Bhagavat With Meaning (Kannada) – 2 Volumes",
+"language": "Kannada",
+"books": [
+"1739",
+"1740"
+],
+"copies": 1
+},
+{
+"code": "CB032",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "वाल्मीकीय रामायण अर्थ सहित (गुजराती) – 2 खण्ड",
+"title_en": "Valmiki Ramayana With Meaning (Gujarati) – 2 Volumes",
+"language": "Gujarati",
+"books": [
+"1939",
+"1940"
+],
+"copies": 1
+},
+{
+"code": "CB033",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत अर्थ सहित (ओड़िया) – 2 खण्ड",
+"title_en": "Srimad Bhagavat With Meaning (Odia) – 2 Volumes",
+"language": "Odia",
+"books": [
+"1831",
+"1832"
+],
+"copies": 1
+},
+{
+"code": "CB034",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "गीता साधक संजीवनी – 2 खण्ड",
+"title_en": "Gita Sadhak Sanjivani – 2 Volumes",
+"language": "Hindi",
+"books": [
+"2376",
+"2377"
+],
+"copies": 1
+},
+{
+"code": "CB035",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "भगवन्नाम-माहात्म्य (राम नाम कॉपी) – 10 प्रतियों का पैक",
+"title_en": "Bhagwan Naam Mahatmya (Ram Naam Copy) – Pack of 10",
+"language": "Hindi",
+"books": [
+"2153"
+],
+"copies": 10
+},
+{
+"code": "CB048",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "जय हनुमान पत्रिका – 3 प्रतियों का पैक",
+"title_en": "Jai Hanuman Patrika – Pack of 3",
+"language": "Hindi",
+"books": [
+"787"
+],
+"copies": 3
+},
+{
+"code": "CB049",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "जय हनुमान पत्रिका (तेलुगु) – 3 प्रतियों का पैक",
+"title_en": "Jai Hanuman Patrika (Telugu) – Pack of 3",
+"language": "Telugu",
+"books": [
+"887"
+],
+"copies": 3
+},
+{
+"code": "CB050",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "सुन्दरकाण्ड अर्थ सहित हनुमानचालीसा सहित (रंगीन) – 3 प्रतियों का पैक",
+"title_en": "Sundarkand with Hanuman Chalisa (Colour) – Pack of 3",
+"language": "Hindi",
+"books": [
+"1349"
+],
+"copies": 3
+},
+{
+"code": "CB051",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "महावीर हनुमान (बँगला) – 3 प्रतियों का पैक",
+"title_en": "Mahavir Hanuman (Bengali) – Pack of 3",
+"language": "Bengali",
+"books": [
+"1787"
+],
+"copies": 3
+},
+{
+"code": "CB052",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "जय हनुमान (ओड़िया) – 4 प्रतियों का पैक",
+"title_en": "Jai Hanuman (Odia) – Pack of 4",
+"language": "Odia",
+"books": [
+"1009"
+],
+"copies": 4
+},
+{
+"code": "CB053",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "वाल्मीकीय रामायण सुन्दरकाण्ड मूलमात्रम् – 2 प्रतियों का पैक",
+"title_en": "Valmiki Ramayana Sundarkand Mool – Pack of 2",
+"language": "Hindi",
+"books": [
+"1953"
+],
+"copies": 2
+},
+{
+"code": "CB054",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "अरण्य, किष्किन्धा, सुन्दरकाण्ड (मानस) – 3 प्रतियों का पैक",
+"title_en": "Ramcharitmanas Aranya-Kishkindha-Sundarkand – Pack of 3",
+"language": "Hindi",
+"books": [
+"141"
+],
+"copies": 3
+},
+{
+"code": "CB055",
+"suchi_code": null,
+"kind": "Quantity pack",
+"title_hi": "सुन्दरकाण्ड अर्थ सहित हनुमानचालीसा सहित (रंगीन) – 3 प्रतियों का पैक",
+"title_en": "Sundarkand with Hanuman Chalisa (Colour) – Pack of 3",
+"language": "Hindi",
+"books": [
+"1349"
+],
+"copies": 3
+},
+{
+"code": "CB059",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्देवीभागवत – 2 खण्ड",
+"title_en": "Srimad Devi Bhagavat Mahapurana – 2 Volumes",
+"language": "Hindi",
+"books": [
+"1897",
+"1898"
+],
+"copies": 1
+},
+{
+"code": "CB060",
+"suchi_code": null,
+"kind": "Part of a multi-volume set",
+"title_hi": "वाल्मीकीय रामायण (तमिल) – खण्ड 3 से 5",
+"title_en": "Valmiki Ramayana (Tamil) – Volumes 3 to 5",
+"language": "Tamil",
+"books": [
+"1904",
+"1905",
+"1906"
+],
+"copies": 1
+},
+{
+"code": "CB061",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्भागवत महापुराण अर्थ सहित – 2 खण्ड",
+"title_en": "Srimad Bhagavat Mahapurana With Meaning – 2 Volumes",
+"language": "Hindi",
+"books": [
+"1951",
+"1952"
+],
+"copies": 1
+},
+{
+"code": "CB062",
+"suchi_code": null,
+"kind": "Part of a multi-volume set",
+"title_hi": "श्रीमहाभारतमु (तेलुगु) – खण्ड 4 से 7",
+"title_en": "Sri Mahabharatamu (Telugu) – Volumes 4 to 7",
+"language": "Telugu",
+"books": [
+"2144",
+"2145",
+"2146",
+"2147"
+],
+"copies": 1
+},
+{
+"code": "CB069",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "गीता साधक संजीवनी (तमिल) – 2 खण्ड",
+"title_en": "Gita Sadhak Sanjivani (Tamil) – 2 Volumes",
+"language": "Tamil",
+"books": [
+"1426",
+"1427"
+],
+"copies": 1
+},
+{
+"code": "CB070",
+"suchi_code": null,
+"kind": "Multi-volume set",
+"title_hi": "श्रीमद्देवीभागवत महापुराण (नेपाली) – 2 खण्ड",
+"title_en": "Srimad Devi Bhagavat Mahapurana (Nepali) – 2 Volumes",
+"language": "Nepali",
+"books": [
+"2332",
+"2333"
+],
+"copies": 1
+}
+]

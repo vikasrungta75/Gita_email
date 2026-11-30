@@ -3,6 +3,7 @@
  * dispatch modes, order statuses, states) · Bank details · Discount details · Freight charges · Book list (Suchi)
  * · Book links · Books (combined). Every change is kept with who made it; bank changes are admin-only.
  */
+import OpsData from './OpsData';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -23,7 +24,7 @@ import { LinksDashboard, SuchiDashboard } from './BookListInsight';
 
 const SUBS = [
 	{ v: 'locations', l: 'Locations' }, { v: 'others', l: 'Others' }, { v: 'bank', l: 'Bank details' }, { v: 'discount', l: 'Discount details' }, { v: 'freight', l: 'Freight charges' },
-	{ v: 'suchi', l: 'Book list (Suchi)' }, { v: 'links', l: 'Book links' }, { v: 'books', l: 'Books (combined)' },
+	{ v: 'suchi', l: 'Book list (Suchi)' }, { v: 'links', l: 'Book links' }, { v: 'books', l: 'Books (combined)' }, { v: 'ops', l: 'Sets, prices and postage' },
 ];
 
 export default function MasterHub() {
@@ -44,6 +45,7 @@ export default function MasterHub() {
 			{sub === 'suchi' && <BookSection kind="suchi" />}
 			{sub === 'links' && <BookSection kind="links" />}
 			{sub === 'books' && <Books />}
+			{sub === 'ops' && <OpsData />}
 			{data?.history?.length > 0 && ['bank', 'discount', 'freight', 'others'].includes(sub) && (
 				<details className="mt-16"><summary className="xs faint">Change history</summary>
 					<div className="xs">{data.history.map((h: any, i: number) => <div key={i}>{fmtDateTime(h.changed_at)} · {data.labels[h.key] || h.key} · {h.changed_by || 'system'}</div>)}</div>
@@ -162,7 +164,11 @@ function Freight({ data }: { data: any }) {
 			</table></div>
 			<div className="grid g-2 mt-8">
 				<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
-				<div className="field"><label>International shipping (used in replies abroad)</label><input className="input" disabled={!m} value={f.international || ''} placeholder="Not set: replies abroad ask for it" onChange={(e) => setF({ ...f, international: e.target.value })} /><span className="hint">Until this is set, international replies ask a question you can answer once for all emails.</span></div>
+				<div className="grid g-2">
+					<div className="field"><label>GST on postage abroad (%)</label><input className="input" type="number" disabled={!m} value={f.intlGstPct ?? 18} onChange={(e) => setF({ ...f, intlGstPct: e.target.value })} /><span className="hint">Added to the India Post air parcel rate in replies abroad.</span></div>
+					<div className="field"><label>Packing weight per parcel (g)</label><input className="input" type="number" disabled={!m} value={f.packingGrams ?? 0} onChange={(e) => setF({ ...f, packingGrams: e.target.value })} /><span className="hint">Added to the books' weight before the postage is worked out.</span></div>
+				</div>
+				<div className="xs faint">Postage abroad is worked out from the India Post tariff and the book weights: Master data → Sets, prices and postage.</div>
 			</div>
 			<div className="xs faint">Check: {[100, 101, 700, 1000, 1001].map((v) => `${inr(v)} → ${post(v) === 0 ? 'free' : inr(post(v))}`).join(' · ')}</div>
 			{m && <div className="row gap-8 mt-8"><button className="btn sm" onClick={() => setF({ ...f, slabs: [...f.slabs, { to: 0, postage: 0 }] })}>+ Slab</button><button className="btn primary sm" disabled={save.isPending} onClick={() => save.mutate(f)}><MdSave /> Save</button></div>}

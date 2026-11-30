@@ -45,6 +45,7 @@ import { registerRebuild } from './routes/rebuild';
 import { registerData } from './routes/data';
 import { registerAi } from './routes/ai';
 import { registerKb } from './routes/kb';
+import { registerOps } from './routes/ops';
 import { printPage } from './print';
 import { runUploads } from './worker';
 import { writeXlsx } from './xlsx';
@@ -1516,6 +1517,7 @@ registerRebuild(r, { kickWorker, kickUploads });
 registerData(r);
 registerAi(r, { kickWorker });
 registerKb(r);
+registerOps(r);
 
 
 // ── Addresses (Settings → Addresses): official Gita Press list, Hindi first, with corrections ──

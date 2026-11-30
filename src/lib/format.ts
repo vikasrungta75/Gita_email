@@ -39,17 +39,20 @@ export const CATEGORY_LABELS: Record<string, string> = {
 export const catLabel = (c: string) => CATEGORY_LABELS[c] || c;
 export const stateLabel = (s?: string | null) => (s ? s.replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) : '');
 
+// the Gita Press palette (also in global.scss): maroon and saffron, with calm data colours
 export const COLORS = {
-	pink: '#4F46E5',
-	navy: '#0F172A',
-	blue: '#2563EB',
-	amber: '#F59E0B',
-	purple: '#7C3AED',
-	teal: '#0D9488',
-	general: '#475569',
-	green: '#16A34A',
-	red: '#DC2626',
-	grey: '#CBD5E1',
+	pink: '#B4501A',
+	navy: '#4A1010',
+	blue: '#2F6690',
+	amber: '#D9822B',
+	purple: '#6D4C8F',
+	teal: '#2F7D6D',
+	general: '#6B5E55',
+	green: '#3F7D3A',
+	red: '#B42318',
+	grey: '#D9CBB8',
+	saffron: '#E08A2E',
+	maroon: '#7A1F1F',
 };
 export const RAG_COLORS: Record<string, string> = { red: COLORS.red, amber: COLORS.amber, green: COLORS.green };
 export const SENT_COLORS: Record<string, string> = { negative: COLORS.red, neutral: '#CBD5E1', positive: COLORS.green };

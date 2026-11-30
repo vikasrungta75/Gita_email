@@ -1255,4 +1255,24 @@ create index if not exists kb_proposals_pending on kb_proposals (org_id) where s
 alter table documents add column if not exists generated boolean not null default false;
 alter table documents add column if not exists generated_at timestamptz;
 ` },
+{ id: '025_sets_prices_postage', sql: String.raw`
+-- from the Gita Press operations skill: the set and combo list, the price change log, book weights, India Post tariff
+alter table book_sets add column if not exists copies int not null default 1;
+alter table book_sets add column if not exists kind text;
+alter table book_sets add column if not exists title_en text;
+alter table book_sets add column if not exists title_hi text;
+alter table book_sets add column if not exists source text not null default 'suchi';
+alter table book_titles add column if not exists weight_g int;
+create table if not exists price_changes (
+  org_id bigint not null references organisations(id) on delete cascade,
+  code text not null, changed_on date not null, name text, prev numeric, cur numeric not null,
+  primary key (org_id, code, changed_on)
+);
+create table if not exists intl_postage (
+  org_id bigint not null references organisations(id) on delete cascade,
+  service text not null default 'air_parcel', country text not null, first_slab numeric not null, additional_slab numeric not null, slab_g int not null default 250,
+  updated_at timestamptz not null default now(),
+  primary key (org_id, service, country)
+);
+` },
 ];

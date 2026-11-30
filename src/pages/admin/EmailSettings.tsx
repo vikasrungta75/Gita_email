@@ -1,7 +1,7 @@
 /**
- * Settings for emails: sync window, groups and criticality, SLA, the facts a complete reply needs, which reason
- * belongs to which group, the Kalyan year; Pending questions with the completeness summary and weekly trend;
- * Auto-send (defined for later, cannot be switched on); and "Delete emails" (AI-analysed, not AI-analysed, or both).
+ * Settings for emails: reading mail and the Kalyan year (System → Mail), criticality and reply-time targets
+ * (Replies → Reply targets); Pending questions with the completeness summary and weekly trend, and standing
+ * answers; and "Delete emails" / "Start again" (System → Status).
  */
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,7 @@ import { num } from '../../lib/purposes';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export function EmailRules() {
+export function EmailRules({ part }: { part: 'targets' | 'mail' }) {
 	const { can } = useAuth();
 	const toast = useToast();
 	const qc = useQueryClient();
@@ -27,17 +27,16 @@ export function EmailRules() {
 	if (!data || !c) return <Loader />;
 	const m = can('manager');
 	const keyLabel = (k: string) => { const [g, t] = k.split('/'); return `${data.groups.find((x: any) => x.key === g)?.label || g}${t ? ` → ${data.subTags[t] || t}` : ''}`; };
-	const factKeys = Object.keys(data.facts);
 	const rows = data.groups.flatMap((g: any) => [g.key, ...g.subTags.map((t: string) => `${g.key}/${t}`)]);
 	return (
 		<div className="col gap-16">
-			<Card title="Reading mail" sub="How far back mail is read, and how often. Changing the window reads the mailboxes again from that far back on the next sync.">
+			{part === 'mail' && <Card title="Reading mail" sub="How far back mail is read, and how often. Changing the window reads the mailboxes again from that far back on the next sync.">
 				<div className="row wrap gap-16">
 					<label className="small">Sync window <select className="input sm" disabled={!m} value={c.syncDays} onChange={(e) => setC({ ...c, syncDays: Number(e.target.value) })}><option value={30}>30 days</option><option value={60}>60 days</option><option value={90}>90 days</option></select></label>
 					<label className="small">Read mail every <input className="input sm" type="number" min={1} max={60} style={{ width: 70 }} disabled={!m} value={c.syncEveryMinutes} onChange={(e) => setC({ ...c, syncEveryMinutes: Number(e.target.value) })} /> minutes</label>
 				</div>
-			</Card>
-			<Card title="Criticality and reply-time target" sub="Each group or sub-tag starts at a level. An email waiting longer than the target (working days, Monday to Saturday) becomes High; longer than twice the target, Critical. Money taken but books not received is always Critical." flush>
+			</Card>}
+			{part === 'targets' && <Card title="Criticality and reply-time target" sub="Each group or sub-tag starts at a level. An email waiting longer than the target (working days, Monday to Saturday) becomes High; longer than twice the target, Critical. Money taken but books not received is always Critical." flush>
 				<div className="table-wrap"><table className="table">
 					<thead><tr><th>Group / sub-tag</th><th>Starts at</th><th>Reply within (working days)</th></tr></thead>
 					<tbody>{rows.map((k: string) => (
@@ -48,32 +47,12 @@ export function EmailRules() {
 						</tr>
 					))}</tbody>
 				</table></div>
-			</Card>
-			<Card title="Completeness: the facts a complete reply needs" sub="For each group (or sub-tag), the facts Gita Mail looks up. Completeness is the share found; each missing fact becomes a question on the email. A sub-tag without its own list uses the group's." flush>
-				<div className="table-wrap"><table className="table">
-					<thead><tr><th>Group / sub-tag</th><th>Facts needed</th></tr></thead>
-					<tbody>{rows.map((k: string) => (
-						<tr key={k}>
-							<td className="small nowrap" style={{ paddingLeft: k.includes('/') ? 32 : undefined }}>{keyLabel(k)}</td>
-							<td><div className="chips">{factKeys.map((f) => {
-								const own = c.facts[k];
-								const on = (own || []).includes(f);
-								return <button key={f} className={`chip ${on ? 'on' : ''}`} disabled={!m} title={data.facts[f].question} onClick={() => setC({ ...c, facts: { ...c.facts, [k]: on ? own.filter((x: string) => x !== f) : [...(own || []), f] } })}>{data.facts[f].label}</button>;
-							})}{!c.facts[k] && <span className="xs faint">uses the group's list</span>}</div></td>
-						</tr>
-					))}</tbody>
-				</table></div>
-			</Card>
-			<Card title="Reasons for contacting → group" sub="The 22 reasons stay as a second tag on each email. When the analysis cannot tell the group, the reason decides it." flush>
-				<div className="table-wrap"><table className="table"><tbody>{Object.entries(data.reasons).map(([k, l]) => (
-					<tr key={k}><td className="small">{l as string}</td><td><select className="input sm" disabled={!m} value={c.reasonGroup[k] || 'others'} onChange={(e) => setC({ ...c, reasonGroup: { ...c.reasonGroup, [k]: e.target.value } })}>{data.groups.map((g: any) => <option key={g.key} value={g.key}>{g.label}</option>)}</select></td></tr>
-				))}</tbody></table></div>
-			</Card>
-			<Card title="Kalyan customers" sub="The current year for the customer dashboard and 'active this year', and which columns of the complete customer file are kept.">
+			</Card>}
+			{part === 'mail' && <Card title="Kalyan customers" sub="The current year for the customer dashboard and 'active this year', and which columns of the complete customer file are kept.">
 				<label className="small">The year starts in <select className="input sm" disabled={!m} value={c.kalyanYearStartMonth} onChange={(e) => setC({ ...c, kalyanYearStartMonth: Number(e.target.value) })}>{MONTHS.map((n, i) => <option key={n} value={i + 1}>{n}</option>)}</select></label>
 				<div className="field mt-8"><label>Columns kept from the complete customer file (one per line)</label><textarea className="input" rows={6} disabled={!m} value={c.kalyanMasterFields.join('\n')} onChange={(e) => setC({ ...c, kalyanMasterFields: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} /><span className="hint">Add a column name from the file to keep it. The default list drops internal columns such as CREATEDBY and MODIFIEDBY.</span></div>
-			</Card>
-			{m && <div><button className="btn primary" disabled={save.isPending} onClick={() => save.mutate()}><MdSave /> Save email settings</button></div>}
+			</Card>}
+			{m && <div><button className="btn primary" disabled={save.isPending} onClick={() => save.mutate()}><MdSave /> Save</button></div>}
 		</div>
 	);
 }
@@ -132,18 +111,6 @@ export function PendingQuestions() {
 	);
 }
 
-export function AutoSend() {
-	const { data } = useQuery({ queryKey: ['settings-email'], queryFn: () => api('/settings/email') });
-	if (!data) return <Loader />;
-	return (
-		<Card title="Auto-send (coming later)" accent={COLORS.amber}
-			sub="When it is ready, admins will choose which groups or sub-tags are sent automatically once a reply is Ready to send. In this version it cannot be switched on: every reply is sent by a person pressing Send, with 30 seconds to undo.">
-			<Switch checked={false} onChange={() => {}} label="Send automatically (not available yet)" />
-			<div className="mt-16 small faint">Groups that could be sent automatically later:</div>
-			<div className="chips mt-8">{data.groups.map((g: any) => <span key={g.key} className="chip" aria-disabled="true">{g.label}</span>)}</div>
-		</Card>
-	);
-}
 
 const WHICH = [
 	{ v: 'ai', l: 'Emails analysed by the AI', d: 'Every email the AI has analysed, with its reply drafts. Replies already sent stay in Gmail.' },
