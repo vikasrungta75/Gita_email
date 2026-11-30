@@ -1,4 +1,5 @@
 import { ensureSchema, one, q } from './db';
+import { purchaseLinks } from './email/replyRules';
 import { HttpError, Router, intParam, json, redirect, type Ctx } from './http';
 import {
 	authenticate, authMode, consumeResetToken, createResetToken, defaultOrgId, hashPassword, login, logout,
@@ -1191,7 +1192,7 @@ r.del('/api/settings/google-service-account', async (ctx) => {
 r.get('/api/settings', async (ctx) => {
 	const org = await getOrg(ctx.user!.orgId, true);
 	const { googleServiceAccountEnc: _secret, ...settings } = org.settings as any;
-	return { name: org.name, internalDomains: org.internalDomains, settings: { replyFooter: true, ...settings, branches: branchList(settings) }, headOffice: HEAD_OFFICE };
+	return { name: org.name, internalDomains: org.internalDomains, settings: { replyFooter: true, ...settings, purchaseLinks: purchaseLinks(settings as any), branches: branchList(settings) }, headOffice: HEAD_OFFICE };
 });
 
 r.patch('/api/settings', async (ctx) => {
@@ -1211,15 +1212,22 @@ r.patch('/api/settings', async (ctx) => {
 		if (settings.replyFooter !== undefined) (next as any).replyFooter = !!settings.replyFooter;
 		if (settings.replySignatureHi !== undefined) next.replySignatureHi = String(settings.replySignatureHi).slice(0, 600);
 		if (settings.replyLogo !== undefined) next.replyLogo = !!settings.replyLogo;
+		if (settings.purchaseLinks !== undefined) {
+			const url = (v: unknown) => { const u = String(v ?? '').trim().slice(0, 300); if (u && !/^https:\/\/[^\s]+$/i.test(u)) throw new HttpError(400, `"${u}" is not a web address starting with https://`); return u; };
+			(next as any).purchaseLinks = { website: url(settings.purchaseLinks?.website), amazon: url(settings.purchaseLinks?.amazon) };
+		}
 		if (Array.isArray(settings.branches)) (next as any).branches = settings.branches.slice(0, 60).map((b: any) => ({ city: String(b.city || '').slice(0, 60), state: String(b.state || '').slice(0, 60), address: String(b.address || '').trim().slice(0, 300), address_hi: String(b.address_hi || '').trim().slice(0, 300), phone: String(b.phone || '').trim().slice(0, 120), email: String(b.email || '').trim().slice(0, 120) })).filter((b: any) => b.city);
 		if (settings.defaultBackfillDays !== undefined) next.defaultBackfillDays = Math.max(7, Math.min(365, Number(settings.defaultBackfillDays) || 90));
 	}
+	const linksChanged = JSON.stringify((cur.settings as any).purchaseLinks || null) !== JSON.stringify((next as any).purchaseLinks || null);
 	await q(`update organisations set name=coalesce($2,name), internal_domains=coalesce($3,internal_domains), settings=$4 where id=$1`, [
 		ctx.user!.orgId, name ?? null,
 		Array.isArray(internalDomains) ? internalDomains.map((d: string) => d.trim().toLowerCase()).filter(Boolean) : null,
 		JSON.stringify(next),
 	]);
 	invalidateOrg(ctx.user!.orgId);
+	// new ordering links go into every purchase reply not yet edited
+	if (linksChanged) await (await import('./email/enrich')).markAllForEnrich(ctx.user!.orgId);
 	await audit(ctx, 'settings.updated', 'organisation', ctx.user!.orgId, ctx.body);
 	return { success: true };
 });

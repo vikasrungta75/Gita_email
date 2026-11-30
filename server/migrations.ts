@@ -1173,4 +1173,17 @@ create index if not exists classification_corrections_org on classification_corr
 -- tracking requests now have their own tab
 update conversations set primary_group='order_status', sub_tags='{}' where primary_group='order_issues' and 'tracking' = any(sub_tags);
 ` },
+{ id: '021_price_table_compose', sql: String.raw`
+-- the price table in a reply (books and quantities; prices are looked up when shown), editable by staff
+alter table conversations add column if not exists price_items jsonb;
+alter table conversations add column if not exists price_unmatched jsonb;
+alter table conversations add column if not exists price_items_edited boolean not null default false;
+-- the reply built from the facts in code, and Claude's composition of it
+alter table reply_drafts add column if not exists facts_body text;
+alter table reply_drafts add column if not exists needs_compose boolean not null default false;
+alter table reply_drafts add column if not exists compose_error text;
+alter table reply_drafts add column if not exists composed_at timestamptz;
+alter table reply_drafts add column if not exists instructions text;
+create index if not exists reply_drafts_needs_compose on reply_drafts (org_id) where needs_compose;
+` },
 ];

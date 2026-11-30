@@ -138,7 +138,7 @@ function useOrgForm() {
 			body: {
 				name: form.name,
 				internalDomains: form.internalDomains.split(',').map((d: string) => d.trim()).filter(Boolean),
-				settings: { slaHours: form.slaHours, piiRedaction: form.piiRedaction, retentionDays: form.retentionDays, analysisWindowDays: form.analysisWindowDays, ignoreAutomated: form.ignoreAutomated, autoDrafts: form.autoDrafts, replyKnowledge: form.replyKnowledge, replySignature: form.replySignature, replySignatureHi: form.replySignatureHi, replyLogo: form.replyLogo, defaultBackfillDays: form.defaultBackfillDays, replyFooter: form.replyFooter },
+				settings: { slaHours: form.slaHours, piiRedaction: form.piiRedaction, retentionDays: form.retentionDays, analysisWindowDays: form.analysisWindowDays, ignoreAutomated: form.ignoreAutomated, autoDrafts: form.autoDrafts, replyKnowledge: form.replyKnowledge, replySignature: form.replySignature, replySignatureHi: form.replySignatureHi, replyLogo: form.replyLogo, defaultBackfillDays: form.defaultBackfillDays, replyFooter: form.replyFooter, purchaseLinks: form.purchaseLinks },
 			},
 		}),
 		onSuccess: () => { qc.invalidateQueries(); toast('Settings saved'); setDirty(false); },
@@ -251,6 +251,9 @@ function SignatureCard({ form, set, admin }: { form: any; set: (p: any) => void;
 					<Switch checked={form.replyLogo !== false} onChange={(v) => admin && set({ replyLogo: v })} label="Show the Gita Press logo beside the signature" />
 					<Switch checked={form.replyFooter !== false} onChange={(v) => admin && set({ replyFooter: v })} label="Add the address, phone and email of the reader's branch (or the head office) and the website" />
 					<span className="xs faint">Branch addresses are in <a href="/admin/master?sub=locations">Master data → Locations</a>.</span>
+					<div className="field mt-8"><label>Website for ordering (in every purchase reply)</label><input className="input" disabled={!admin} placeholder="https://www.gitapress.org" value={form.purchaseLinks?.website ?? ''} onChange={(e) => set({ purchaseLinks: { ...(form.purchaseLinks || {}), website: e.target.value.trim() } })} /></div>
+					<div className="field"><label>Amazon store link (in every purchase reply)</label><input className="input" disabled={!admin} placeholder="https://www.amazon.in/…" value={form.purchaseLinks?.amazon ?? ''} onChange={(e) => set({ purchaseLinks: { ...(form.purchaseLinks || {}), amazon: e.target.value.trim() } })} />
+						<span className="hint">Replies about buying books end with these links. Leave Amazon empty to give only the website.</span></div>
 				</div>
 				<div className="col gap-8">
 					<div className="row-between"><b className="small">Preview of a sent reply</b><Segmented value={hindi ? 'hi' : 'en'} options={[{ v: 'en', l: 'English' }, { v: 'hi', l: 'हिन्दी' }]} onChange={(v) => setHindi(v === 'hi')} /></div>

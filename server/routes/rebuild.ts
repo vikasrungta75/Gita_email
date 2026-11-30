@@ -21,7 +21,10 @@ import { getDraftForConversation, placeholders, stripOk, saveDraft } from '../dr
 import { enrichConversation, markAllForEnrich, booksWithQty, isHindi } from '../email/enrich';
 import { emailConfig, saveEmailConfig, GROUPS, SUBTAG_LABEL, FACTS, LEVELS, LEVEL_LABEL, DEFAULT_CONFIG, KALYAN_MASTER_FIELDS, type GroupKey } from '../email/config';
 import { queueSend, cancelSend, UNDO_SECONDS } from '../email/sendQueue';
-import { STAGES, STAGE_KEYS, makeQuote, priceItems } from '../email/quote';
+import { STAGES, STAGE_KEYS } from '../email/quote';
+import { conversationTable, searchBooks } from '../email/prices';
+import { normCode } from '../master/books';
+import { composeDraft } from '../email/compose';
 import { allMaster, saveMaster, bankQr, saveBankQr, MASTER_KEYS, type MasterKey } from '../master/values';
 import { readSuchi, previewSuchi, applySuchi, SUCHI_COLUMNS, suchiRows, type SuchiEntry } from '../master/suchi';
 import { confirmBatch, cancelBatch } from '../uploads/batches';
@@ -152,7 +155,8 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const mailboxes = await q<any>('select address from mailboxes where id = any($1::bigint[])', [c.mailbox_ids]);
 		const draft = await getDraftForConversation(id, ctx.user!.orgId);
 		const bulk = await one<any>('select id, stage, items, totals, value, quote_no, quote_at, notes, updated_at from bulk_requests where conversation_id=$1', [id]);
-		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, facts: FACTS, ready: true };
+		const prices = (await conversationTable(id))?.table || null;
+		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, prices, facts: FACTS, ready: true };
 	});
 
 	/** Staff edit the group, sub-tags, criticality or "not for reply"; their choice is kept. */
@@ -423,7 +427,7 @@ Rules:
 		const stages = (qs.get('stage') || '').split(',').filter((s) => STAGE_KEYS.includes(s));
 		if (stages.length) where.push(`b.stage = any(${p(stages)}::text[])`);
 		const t = (qs.get('q') || '').trim();
-		if (t) { const x = p(`%${t}%`); where.push(`(c.subject ilike ${x} or b.quote_no ilike ${x} or li.from_name ilike ${x} or li.from_address ilike ${x} or b.items::text ilike ${x})`); }
+		if (t) { const x = p(`%${t}%`); where.push(`(c.subject ilike ${x} or li.from_name ilike ${x} or li.from_address ilike ${x} or b.items::text ilike ${x})`); }
 		const SORT: Record<string, string> = { updated: 'b.updated_at', received: 'c.last_inbound_at', value: 'b.value', stage: `array_position(array[${STAGE_KEYS.map((s) => `'${s}'`).join(',')}], b.stage)`, sender: 'lower(li.from_name)', subject: 'lower(c.subject)', criticality: `array_position(array['critical','high','medium','low'], c.criticality)` };
 		const dir = qs.get('dir') === 'asc' ? 'asc' : 'desc';
 		return q<any>(
@@ -441,17 +445,42 @@ Rules:
 		await audit(ctx, 'bulk.updated', 'bulk_request', Number(ctx.params.id), b);
 		return { success: true };
 	});
-	r.post('/api/quote/price', async (ctx) => priceItems(ctx.user!.orgId, Array.isArray(ctx.body?.items) ? ctx.body.items : [], !!ctx.body?.international));
-	r.post('/api/bulk/:id/quote', async (ctx) => {
+	// ── The price table in a reply: edit books and quantities; prices always come from the book list ──
+	r.get('/api/books/search', async (ctx) => searchBooks(ctx.user!.orgId, String(ctx.query.get('q') || '').slice(0, 80)));
+	r.put('/api/emails/:id/price-items', async (ctx) => {
 		requireRole(ctx.user, 'analyst');
-		const res = await makeQuote(ctx.user!.orgId, ctx.user!.id, Number(ctx.params.id), Array.isArray(ctx.body?.items) ? ctx.body.items : []);
-		await audit(ctx, 'bulk.quote_made', 'bulk_request', Number(ctx.params.id), { quoteNo: res.quoteNo, total: res.totals.total });
-		return res;
+		const id = Number(ctx.params.id);
+		const c = await one<any>('select id from conversations where id=$1 and org_id=$2', [id, ctx.user!.orgId]);
+		if (!c) throw new HttpError(404, 'Email not found');
+		const b = ctx.body || {};
+		if (b.reset) await q('update conversations set price_items_edited=false, needs_enrich=true where id=$1', [id]);
+		else {
+			const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map((i: any) => ({ code: normCode(String(i.code || '')), qty: Math.max(1, Math.min(100000, Math.round(Number(i.qty) || 1))), qty_stated: true }))
+				.filter((i: any) => i.code);
+			await q('update conversations set price_items=$2, price_items_edited=true, needs_enrich=true where id=$1', [id, JSON.stringify(items)]);
+		}
+		// a reply someone has not edited is rebuilt with the new table (and Claude composes it again in the background)
+		await enrichConversation(id);
+		await audit(ctx, 'email.price_table', 'conversation', id, b.reset ? { reset: true } : { items: b.items?.length });
+		return (await conversationTable(id))?.table || null;
 	});
-	r.get('/api/bulk/:id/quote.pdf', async (ctx) => {
-		const b = await one<any>('select quote_no, quote_pdf from bulk_requests where id=$1 and org_id=$2', [Number(ctx.params.id), ctx.user!.orgId]);
-		if (!b?.quote_pdf) throw new HttpError(404, 'No quote has been made yet');
-		return new Response(b.quote_pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="Gita-Press-Quote-${b.quote_no}.pdf"` } });
+	/** Recompose the reply with Claude from the current facts and price table, with the staff's additional instructions. */
+	r.post('/api/emails/:id/recompose', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const id = Number(ctx.params.id);
+		const d = await one<any>('select d.id, d.status from reply_drafts d join conversations c on c.id=d.conversation_id where d.conversation_id=$1 and c.org_id=$2', [id, ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
+		if (d.status === 'sent') throw new HttpError(400, 'This reply has already been sent');
+		if (d.status === 'queued') throw new HttpError(400, 'This reply is being sent; undo first');
+		const instructions = ctx.body?.instructions === undefined ? undefined : String(ctx.body.instructions || '').trim();
+		// rebuild the facts (current answers, current price table) over any edits, then compose
+		await q(`update reply_drafts set edited=false, facts_body=null where id=$1`, [d.id]);
+		await q('update conversations set needs_enrich=true where id=$1', [id]);
+		await enrichConversation(id);
+		const r2 = await composeDraft(id, { instructions });
+		await enrichConversation(id);
+		await audit(ctx, 'reply.recomposed', 'conversation', id, { ok: r2.ok, instructions: !!instructions });
+		return { ok: r2.ok, problems: r2.problems, draft: await getDraftForConversation(id, ctx.user!.orgId) };
 	});
 
 	// ── Master data: bank, discount, freight, Kalyan prices ──

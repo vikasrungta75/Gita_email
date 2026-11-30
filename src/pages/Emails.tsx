@@ -1,6 +1,6 @@
 /**
  * Emails, laid out like Outlook: the list on the left, the reading pane on the right (or below, or off).
- * Tabs: All · the groups (from Claude's category) · Bulk orders and quotes · Open questions · Needs review · Not for reply. An email appears here only once
+ * Tabs: All · the groups (from Claude's category) · Bulk orders · Open questions · Needs review · Not for reply. An email appears here only once
  * the AI has analysed it; until then it is not shown at all (progress: Settings → AI).
  * Search, filters on every column, sorting on every column, saved views and keyboard shortcuts
  * (j / k next and previous, / search, Enter open, Esc close).
@@ -28,7 +28,7 @@ export default function Emails() {
 	const tabs = [
 		{ k: 'all', l: 'All', n: count('all') },
 		...(m?.groups || []).map((g: any) => ({ k: g.key, l: g.label, n: count(g.key) })),
-		{ k: 'bulk', l: 'Bulk orders and quotes', n: m?.bulkOpen },
+		{ k: 'bulk', l: 'Bulk orders', n: m?.bulkOpen },
 		{ k: 'questions', l: 'Open questions', n: m?.openQuestions },
 		{ k: 'needs_review', l: 'Needs review', n: m?.needsReview },
 		{ k: 'not_for_reply', l: 'Not for reply', n: count('not_for_reply') },
@@ -228,7 +228,7 @@ function BulkTab({ meta }: { meta: any }) {
 	return (
 		<>
 			<div className="filter-strip wrap mb-8">
-				<div className="search-box"><MdSearch /><input className="input sm" placeholder="Search sender, subject, quote no. or book code" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search bulk requests" /></div>
+				<div className="search-box"><MdSearch /><input className="input sm" placeholder="Search sender, subject or book code" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search bulk requests" /></div>
 				<div className="chips">{stages.map((s) => (
 					<button key={s.key} className={`chip ${f.stage.split(',').includes(s.key) ? 'on' : ''}`} onClick={() => { const cur = f.stage.split(',').filter(Boolean); set({ stage: (cur.includes(s.key) ? cur.filter((x) => x !== s.key) : [...cur, s.key]).join(',') }); }}>
 						{s.label}{!f.stage && counts[s.key] ? ` (${counts[s.key]})` : ''}
@@ -238,9 +238,9 @@ function BulkTab({ meta }: { meta: any }) {
 			{open && <div className="email-detail card"><EmailPane id={open} meta={meta} onClose={() => setOpen(null)} /></div>}
 			<div style={{ display: open ? 'none' : undefined }}>
 				<div className="email-list card">
-					{isLoading ? <Loader /> : !(data || []).length ? <Empty text="No bulk orders or quote requests yet. Emails sorted into New order — bulk appear here." /> : (
+					{isLoading ? <Loader /> : !(data || []).length ? <Empty text="No bulk orders yet. Emails sorted into New order — bulk appear here." /> : (
 						<div className="table-wrap sticky"><table className="table">
-							<thead><tr><Th k="criticality" l="!" /><Th k="sender" l="From" /><Th k="subject" l="Subject" /><Th k="stage" l="Stage" /><Th k="value" l="Value" num /><th>Quote</th><Th k="received" l="Received" /><Th k="updated" l="Updated" /></tr></thead>
+							<thead><tr><Th k="criticality" l="!" /><Th k="sender" l="From" /><Th k="subject" l="Subject" /><Th k="stage" l="Stage" /><Th k="value" l="Value" num /><Th k="received" l="Received" /><Th k="updated" l="Updated" /></tr></thead>
 							<tbody>{data.map((r: any) => (
 								<tr key={r.id} className={`click ${open === r.conversation_id ? 'selected' : ''}`} onClick={() => setOpen(r.conversation_id)}>
 									<td><LevelTag level={r.criticality} /></td>
@@ -248,7 +248,6 @@ function BulkTab({ meta }: { meta: any }) {
 									<td className="small" style={{ maxWidth: 300 }}><div className="truncate">{r.subject}</div><div className="xs faint">{r.lines} book line{r.lines === 1 ? '' : 's'}</div></td>
 									<td><span className="stage-tag" style={{ '--st': STAGE_COLOR[r.stage] } as any}>{stages.find((s) => s.key === r.stage)?.label || r.stage}</span></td>
 									<td className="num small">{r.value ? inr(r.value) : '–'}</td>
-									<td className="xs">{r.quote_no || '–'}</td>
 									<td className="xs nowrap">{fmtDate(r.last_inbound_at, 'd MMM')}</td>
 									<td className="xs nowrap">{ago(r.updated_at)}</td>
 								</tr>

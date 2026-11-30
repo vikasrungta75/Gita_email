@@ -8,6 +8,7 @@
  *
  * If the signature was edited out of a draft, nothing is moved: the logo and address are added under the reply.
  */
+import { PRICE_TOKEN, conversationTable, tableHtml, tableText } from './prices';
 import { getOrg } from '../settings';
 import { footerForConversation, footerParts, HEAD_OFFICE, WEBSITE, type Branch } from '../branding';
 import { GITAPRESS_LOGO_PNG_BASE64 } from '../assets';
@@ -102,7 +103,19 @@ export async function outgoingFor(orgId: number, conversationId: number, body: s
 	const org = await getOrg(orgId);
 	const s = signatureSettings(org.settings as any);
 	const footer = s.footer ? await footerForConversation(orgId, conversationId).catch(() => null) : null;
-	return composeOutgoing(body, s, footer?.branch || null, org.name);
+	const out = composeOutgoing(body, s, footer?.branch || null, org.name);
+	if (!body.includes(PRICE_TOKEN)) return out;
+	// the price table, with the prices and totals as they are now
+	const pt = await conversationTable(conversationId);
+	const hindi = pt?.hindi ?? false;
+	const text = pt?.table.lines.length ? tableText(pt.table, hindi) : '';
+	const html = pt?.table.lines.length ? tableHtml(pt.table, hindi) : '';
+	return {
+		...out,
+		text: out.text.split(PRICE_TOKEN).join(text),
+		// the token sits on its own line: drop the line breaks around it so the table is not padded
+		html: out.html.replace(new RegExp(`(<br\\s*/?>)?\\s*${PRICE_TOKEN.replace(/[{}]/g, '\\$&')}\\s*(<br\\s*/?>)?`, 'g'), html),
+	};
 }
 
 /** For previews in the browser: the inline logo becomes the logo the web app serves. */

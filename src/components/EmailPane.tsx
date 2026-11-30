@@ -1,8 +1,9 @@
 /**
  * The reading pane: questions at the top, the facts found, the reply to be sent, then every email in the trail
  * (newest first, the one being answered marked), with attachments
- * draft with found facts in green and missing ones in yellow. Rewrite properly (AI, side by side), Send (30-second
- * undo) and Send later. Bulk orders get the quote builder. Nothing is ever sent without a person pressing Send.
+ * draft with found facts in green and missing ones in yellow. Orders get the price table (editable). Additional
+ * instructions and Recompose (Claude), Send (30-second undo) and Send later. Nothing is ever sent without a person
+ * pressing Send.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,6 +14,7 @@ import { useToast } from '../contexts/ToastContext';
 import { Loader, Modal } from './ui';
 import { fmtDateTime, ago } from '../lib/format';
 import { openFile, download, authFetch } from '../lib/files';
+import { PriceTableEditor, PriceTableView } from './PriceTable';
 
 const MARK = /\[\[\s*(ok|provide)\s*:\s?(.*?)\]\](?!\])/gis;
 export const LEVEL_COLOR: Record<string, string> = { critical: '#DC2626', high: '#EA580C', medium: '#CA8A04', low: '#64748B' };
@@ -20,7 +22,11 @@ export const STATUS_LABEL: Record<string, string> = { ready: 'Ready to send', pe
 export const inr = (n?: number | null) => (n === null || n === undefined ? '–' : `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 
 /** The draft with found facts green and missing information yellow. */
-export function Marked({ body }: { body: string }) {
+export function Marked({ body, table, hindi }: { body: string; table?: any; hindi?: boolean }) {
+	if (body.includes('{{PRICE_TABLE}}')) {
+		const [a, ...rest] = body.split(/\n?\{\{PRICE_TABLE\}\}\n?/);
+		return <div>{<Marked body={a} />}<PriceTableView table={table} hindi={hindi} />{<Marked body={rest.join('\n')} table={table} hindi={hindi} />}</div>;
+	}
 	const parts: ReactNode[] = [];
 	let last = 0;
 	let i = 0;
@@ -57,9 +63,9 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 	const refresh = () => { qc.invalidateQueries({ queryKey: ['email', id] }); qc.invalidateQueries({ queryKey: ['emails'] }); qc.invalidateQueries({ queryKey: ['emails-meta'] }); };
 	const err = (e: any) => toast(e.message, 'error');
 	const [answers, setAnswers] = useState<Record<string, { value: string; standing: boolean }>>({});
-	useEffect(() => setAnswers({}), [id]);
+	useEffect(() => { setAnswers({}); setInstructions(null); }, [id]);
 	const [edit, setEdit] = useState<string | null>(null);
-	const [rewrite, setRewrite] = useState<{ before: string; after: string } | null>(null);
+	const [instructions, setInstructions] = useState<string | null>(null);
 	const [later, setLater] = useState(false);
 	const [asSent, setAsSent] = useState(false);
 	const [narrowTab, setNarrowTab] = useState<'reply' | 'email'>('reply');
@@ -70,8 +76,11 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 	const tag = useMutation({ mutationFn: (body: any) => api(`/emails/${id}`, { method: 'PATCH', body }), onSuccess: refresh, onError: err });
 	const recheck = useMutation({ mutationFn: () => api(`/emails/${id}/refresh`, { body: {} }), onSuccess: () => { refresh(); toast('Facts looked up again'); }, onError: err });
 	const saveText = useMutation({ mutationFn: (body: string) => api(`/drafts/${data.draft.id}`, { method: 'PUT', body: { body } }), onSuccess: () => { setEdit(null); refresh(); toast('Reply saved'); }, onError: err });
-	const doRewrite = useMutation({ mutationFn: () => api(`/emails/${id}/rewrite`, { body: {} }), onSuccess: setRewrite, onError: err });
-	const accept = useMutation({ mutationFn: (body: string) => api(`/emails/${id}/rewrite/accept`, { body: { body } }), onSuccess: () => { setRewrite(null); refresh(); toast('Rewritten reply saved'); }, onError: err });
+	const recompose = useMutation({
+		mutationFn: () => api(`/emails/${id}/recompose`, { body: { instructions: instructions ?? data?.draft?.instructions ?? '' } }),
+		onSuccess: (r: any) => { refresh(); toast(r.ok ? 'Reply recomposed by Claude' : `Reply rebuilt from the records. ${r.problems?.[0] || ''}`, r.ok ? 'ok' : 'error'); },
+		onError: err,
+	});
 	const send = useMutation({
 		mutationFn: (sendAt?: string) => api(`/emails/${id}/send`, { body: { sendAt: sendAt || null } }),
 		onSuccess: (r: any) => { refresh(); setLater(false); toast(r.undoSeconds ? `Sending in ${r.undoSeconds} seconds. Undo is on the email.` : `Will be sent on ${fmtDateTime(r.sendAt)}`); },
@@ -164,8 +173,11 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 				</div>
 			)}
 
-			{/* bulk orders: the quote builder */}
-			{c.primary_group === 'bulk_order' && data.bulk && <QuoteBuilder bulk={data.bulk} international={false} stages={meta?.stages || []} onDone={refresh} />}
+			{/* orders: the price table (bulk orders also have their stage) */}
+			{data.prices && ['retail_order', 'bulk_order', 'international'].includes(c.primary_group) && !c.not_for_reply && (
+				<PriceTableEditor emailId={id} table={data.prices} canEdit={analyst && draft?.status !== 'sent' && draft?.status !== 'queued'}
+					header={c.primary_group === 'bulk_order' && data.bulk ? <BulkStage bulk={data.bulk} stages={meta?.stages || []} onDone={refresh} /> : null} />
+			)}
 
 			{/* 3. the reply */}
 			{c.not_for_reply ? <div className="small faint pane-note">This email is marked "Not for reply". Select "Needs a reply" above if it does need one.</div>
@@ -175,7 +187,6 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 							<div className="row-between">
 								<div className="small"><b>Reply</b> <span className="faint">to {(draft.to_addresses || []).join(', ')}{draft.cc_addresses?.length ? ` · cc ${draft.cc_addresses.join(', ')}` : ''} · from {draft.send_from || 'the mailbox it came to'}</span></div>
 								<div className="row gap-4">
-									{(draft.attachments || []).map((a: any) => <button key={a.name} className="btn ghost sm" onClick={() => openFile(`/bulk/${a.bulkId}/quote.pdf`).catch(err)}><MdPictureAsPdf /> {a.name}</button>)}
 								</div>
 							</div>
 							{draft.status === 'sent' ? <div className="small mt-8"><MdCheckCircle style={{ color: 'var(--green)' }} /> Sent {ago(draft.sent_at)}{draft.sent_by_name ? ` by ${draft.sent_by_name}` : ''}.</div> : null}
@@ -183,24 +194,36 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 							{edit !== null ? (
 								<>
 									<textarea ref={editor} className="input mt-8 reply-edit" rows={18} value={edit} onChange={(e) => setEdit(e.target.value)} />
-									<div className="xs faint">[[ok: …]] is shown green and [[provide: …]] yellow. Keep a yellow item as it is if you have not answered it yet.</div>
+									<div className="xs faint">[[ok: …]] is shown green and [[provide: …]] yellow. Keep a yellow item as it is if you have not answered it yet. {'{{PRICE_TABLE}}'} is replaced by the price table when sent.</div>
 									<div className="row gap-8 mt-8"><button className="btn primary sm" disabled={saveText.isPending} onClick={() => saveText.mutate(edit)}>Save</button><button className="btn sm" onClick={() => setEdit(null)}>Cancel</button></div>
 								</>
-							) : <Marked body={draft.body} />}
+							) : <Marked body={draft.body} table={data.prices} hindi={c.reader_language === 'hi'} />}
+							{draft.compose_error && draft.status === 'draft' && <div className="xs mt-8" style={{ color: 'var(--amber)' }}>{draft.compose_error}. The reply built from the records is shown.</div>}
+							{draft.needs_compose && draft.status === 'draft' && <div className="xs mt-8 faint">Claude is composing this reply; the version built from the records is shown meanwhile.</div>}
 							{draft.status === 'queued' ? (
 								<div className="send-bar queued">
 									<MdSchedule /> {secs > 60 ? `Will be sent on ${fmtDateTime(draft.send_at)}` : secs > 0 ? `Sending in ${secs} seconds` : 'Sending…'}
 									<button className="btn sm" disabled={undo.isPending} onClick={() => undo.mutate()}><MdUndo /> {secs > 60 ? 'Cancel send later' : 'Undo'}</button>
 								</div>
 							) : draft.status !== 'sent' && analyst && edit === null && (
+								<>
+								<div className="field mt-12 instructions">
+									<label htmlFor={`instr-${id}`}>Additional instructions or content for the reply</label>
+									<textarea id={`instr-${id}`} className="input" rows={3} placeholder="e.g. Mention that the Delhi branch is closed on Sunday. Offer to send the books by registered post."
+										value={instructions ?? draft.instructions ?? ''} onChange={(e) => setInstructions(e.target.value)} />
+									<div className="row gap-8 mt-4">
+										<button className="btn" disabled={recompose.isPending} onClick={() => (!draft.edited || confirm('Recompose replaces the edits you made to the reply. Continue?')) && recompose.mutate()}><MdAutoAwesome /> {recompose.isPending ? 'Recomposing…' : 'Recompose'}</button>
+										<span className="xs faint">Claude writes the reply again from the records, the price table and these instructions. The instructions stay here.</span>
+									</div>
+								</div>
 								<div className="send-bar">
 									<button className="btn primary" disabled={!!missing || send.isPending} title={missing ? `Answer the ${missing} yellow item(s) first` : 'Sends after 30 seconds (you can undo)'} onClick={() => send.mutate(undefined)}><MdSend /> Send</button>
 									<button className="btn" disabled={!!missing} onClick={() => setLater(!later)}><MdSchedule /> Send later</button>
-									<button className="btn" disabled={doRewrite.isPending} onClick={() => doRewrite.mutate()}><MdAutoAwesome /> {doRewrite.isPending ? 'Rewriting…' : 'Rewrite properly'}</button>
 									<button className="btn ghost" onClick={() => setEdit(draft.body)}><MdEdit /> Edit text</button>
 									<button className="btn ghost" onClick={() => setAsSent(true)} title="The email as the reader will see it, with the signature and the Gita Press logo"><MdVisibility /> Preview as sent</button>
 									{missing > 0 && <span className="xs" style={{ color: 'var(--amber)' }}>{missing} yellow item{missing > 1 ? 's' : ''} left</span>}
 								</div>
+								</>
 							)}
 							{later && (
 								<div className="row gap-8 mt-8">
@@ -214,90 +237,38 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 			</div>
 			{/* right: the original email and the whole thread, read-only */}
 			<div className="detail-col detail-thread" aria-label="Original email and thread">
-				<MailTrail emails={data.emails} isBulk={c.primary_group === 'bulk_order' && !!data.bulk} bulkId={data.bulk?.id} onErr={err} />
+				<MailTrail emails={data.emails} orderId={data.prices && ['retail_order', 'bulk_order', 'international'].includes(c.primary_group) && analyst ? id : undefined} onErr={err} />
 			</div>
 			</div>
 
 			{asSent && draft && <SentPreview draftId={draft.id} onClose={() => setAsSent(false)} />}
-			{rewrite && (
-				<Modal wide title="Rewrite properly: check before using" onClose={() => setRewrite(null)}
-					footer={<><button className="btn" onClick={() => setRewrite(null)}>Keep the current reply</button><button className="btn primary" disabled={accept.isPending} onClick={() => accept.mutate(rewrite.after)}>Use the rewritten reply</button></>}>
-					<div className="grid g-2" style={{ gap: 12 }}>
-						<div><div className="xs faint mb-8">Current</div><div className="rewrite-box">{rewrite.before}</div></div>
-						<div><div className="xs faint mb-8">Rewritten (every figure kept)</div><div className="rewrite-box">{rewrite.after}</div></div>
-					</div>
-				</Modal>
-			)}
 			<button hidden onClick={() => refetch()} />
 		</div>
 	);
 }
 
-function ReadCodes({ emailId, idx, bulkId }: { emailId: number; idx: number; bulkId: number }) {
+function ReadCodes({ emailId, idx, conversationId }: { emailId: number; idx: number; conversationId: number }) {
 	const toast = useToast();
 	const qc = useQueryClient();
 	const read = useMutation({
 		mutationFn: () => api(`/emails/attachment/${emailId}/${idx}/read`, { body: {} }),
-		onSuccess: (r: any) => { toast(r.note, r.items.length ? 'ok' : 'error'); if (r.items.length) qc.setQueryData(['quote-items', bulkId], r.items.map((x: any) => ({ code: x.code, qty: x.qty || 1 }))); },
+		onSuccess: async (r: any) => {
+			toast(r.note, r.items.length ? 'ok' : 'error');
+			if (r.items.length) { await api(`/emails/${conversationId}/price-items`, { method: 'PUT', body: { items: r.items.map((x: any) => ({ code: x.code, qty: x.qty || 1 })) } }); qc.invalidateQueries({ queryKey: ['email', conversationId] }); }
+		},
 		onError: (e: any) => toast(e.message, 'error'),
 	});
-	return <button className="btn ghost sm" disabled={read.isPending} onClick={() => read.mutate()} title="Read book codes and quantities into the quote builder">{read.isPending ? 'Reading…' : 'Read codes for the quote'}</button>;
+	return <button className="btn ghost sm" disabled={read.isPending} onClick={() => read.mutate()} title="Read book codes and quantities into the price table">{read.isPending ? 'Reading…' : 'Read codes into the price table'}</button>;
 }
 
-function QuoteBuilder({ bulk, international, stages, onDone }: { bulk: any; international: boolean; stages: any[]; onDone: () => void }) {
+/** The stage of a bulk order (Bulk orders tab). */
+function BulkStage({ bulk, stages, onDone }: { bulk: any; stages: any[]; onDone: () => void }) {
 	const toast = useToast();
-	const qc = useQueryClient();
-	const { can } = useAuth();
-	const fromRead = qc.getQueryData<any[]>(['quote-items', bulk.id]);
-	const initial = (fromRead || (bulk.items || []).map((i: any) => ({ code: i.code, qty: i.qty }))) as { code: string; qty: number }[];
-	const [items, setItems] = useState<{ code: string; qty: number }[]>(initial.length ? initial : [{ code: '', qty: 1 }]);
-	useEffect(() => { if (fromRead?.length) setItems(fromRead); }, [fromRead]);
-	const valid = items.filter((i) => i.code.trim() && i.qty > 0);
-	const price = useQuery({ queryKey: ['quote-price', bulk.id, JSON.stringify(valid)], enabled: valid.length > 0, queryFn: () => api('/quote/price', { body: { items: valid, international } }), retry: false });
-	const make = useMutation({ mutationFn: () => api(`/bulk/${bulk.id}/quote`, { body: { items: valid } }), onSuccess: (r: any) => { onDone(); toast(`Quote ${r.quoteNo} made and attached to the reply`); }, onError: (e: any) => toast(e.message, 'error') });
-	const stage = useMutation({ mutationFn: (s: string) => api(`/bulk/${bulk.id}`, { method: 'PATCH', body: { stage: s } }), onSuccess: onDone });
-	const p = price.data;
+	const stage = useMutation({ mutationFn: (st: string) => api(`/bulk/${bulk.id}`, { method: 'PATCH', body: { stage: st } }), onSuccess: onDone, onError: (e: any) => toast(e.message, 'error') });
 	return (
-		<details className="quote-builder" open={!bulk.quote_no}>
-			<summary className="row-between">
-				<span><b>Quote builder</b> {bulk.quote_no ? <span className="xs faint">· {bulk.quote_no} made {ago(bulk.quote_at)}</span> : null}</span>
-				<select className="input sm" value={bulk.stage} onClick={(e) => e.stopPropagation()} onChange={(e) => stage.mutate(e.target.value)} aria-label="Stage">
-					{stages.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-				</select>
-			</summary>
-			<div className="table-wrap mt-8"><table className="table">
-				<thead><tr><th>Code</th><th>Book</th><th className="num">Qty</th><th className="num">Price</th><th className="num">Amount</th><th className="num">At Gorakhpur</th><th /></tr></thead>
-				<tbody>
-					{items.map((it, i) => {
-						const line = p?.lines?.find((l: any) => l.code === it.code.trim().toUpperCase() || l.code === it.code.trim());
-						return (
-							<tr key={i}>
-								<td><input className="input sm" style={{ width: 80 }} value={it.code} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, code: e.target.value } : x)))} aria-label="Code" /></td>
-								<td className="small">{line ? <>{line.title}{line.hindi ? <div className="xs faint">{line.hindi}</div> : null}</> : <span className="faint">–</span>}</td>
-								<td className="num"><input className="input sm" type="number" min={1} style={{ width: 80 }} value={it.qty} onChange={(e) => setItems(items.map((x, j) => (j === i ? { ...x, qty: Number(e.target.value) } : x)))} aria-label="Quantity" /></td>
-								<td className="num small">{line ? inr(line.price) : ''}</td><td className="num small">{line ? inr(line.amount) : ''}</td>
-								<td className="num small">{line?.available ?? ''}</td>
-								<td><button className="btn ghost sm" onClick={() => setItems(items.filter((_x, j) => j !== i))} aria-label="Remove line">×</button></td>
-							</tr>
-						);
-					})}
-				</tbody>
-			</table></div>
-			<div className="row-between mt-8">
-				<button className="btn ghost sm" onClick={() => setItems([...items, { code: '', qty: 1 }])}>+ Add a book (or a set code)</button>
-				{p && <div className="small quote-totals">
-					<span>Books {inr(p.totals.bookValue)}</span><span>Discount {p.totals.discount.amount ? `− ${inr(p.totals.discount.amount)} (${p.totals.discount.label})` : 'none'}</span>
-					<span>Postage {p.totals.postage === null ? 'to confirm' : p.totals.postage === 0 ? 'free' : inr(p.totals.postage)}</span><b>Total {inr(p.totals.total)}</b>
-				</div>}
-			</div>
-			{p?.missing?.length > 0 && <div className="xs mt-8" style={{ color: 'var(--amber)' }}>No price for {p.missing.join(', ')}: add it in Master data → Books.</div>}
-			{price.error && <div className="xs mt-8" style={{ color: 'var(--red)' }}>{(price.error as any).message}</div>}
-			{can('analyst') && <div className="row gap-8 mt-8">
-				<button className="btn primary sm" disabled={!valid.length || make.isPending} onClick={() => make.mutate()}><MdPictureAsPdf /> {make.isPending ? 'Making…' : bulk.quote_no ? 'Make the quote again' : 'Make quote PDF and attach'}</button>
-				{bulk.quote_no && <button className="btn sm" onClick={() => openFile(`/bulk/${bulk.id}/quote.pdf`).catch((e) => toast(e.message, 'error'))}><MdOpenInNew /> Open quote</button>}
-				{bulk.quote_no && <button className="btn ghost sm" onClick={() => download(`/bulk/${bulk.id}/quote.pdf`, `Gita-Press-Quote-${bulk.quote_no}.pdf`).catch((e) => toast(e.message, 'error'))}>Download</button>}
-			</div>}
-		</details>
+		<select className="input sm" value={bulk.stage} onChange={(e) => stage.mutate(e.target.value)} aria-label="Bulk order stage">
+			{stages.map((st: any) => <option key={st.key} value={st.key}>{st.label}</option>)}
+		</select>
 	);
 }
 
@@ -314,13 +285,13 @@ function SentPreview({ draftId, onClose }: { draftId: number; onClose: () => voi
 
 /** Every email in the thread, newest first, each shown as it was sent (sanitised HTML in a sandboxed frame), with its
  * attachments. The email being answered is marked. */
-function MailTrail({ emails, isBulk, bulkId, onErr }: { emails: any[]; isBulk: boolean; bulkId?: number; onErr: (e: any) => void }) {
+function MailTrail({ emails, orderId, onErr }: { emails: any[]; orderId?: number; onErr: (e: any) => void }) {
 	const list = [...emails].reverse();
 	const answering = list.find((e) => e.direction === 'inbound')?.id;
 	return (
 		<div className="pane-thread">
 			<div className="trail-head"><b>Mail trail</b> <span className="xs faint">{list.length} email{list.length === 1 ? '' : 's'}, newest first</span></div>
-			{list.map((e) => <TrailMessage key={e.id} e={e} answering={e.id === answering} isBulk={isBulk} bulkId={bulkId} onErr={onErr} />)}
+			{list.map((e) => <TrailMessage key={e.id} e={e} answering={e.id === answering} orderId={orderId} onErr={onErr} />)}
 		</div>
 	);
 }
@@ -328,7 +299,7 @@ function MailTrail({ emails, isBulk, bulkId, onErr }: { emails: any[]; isBulk: b
 const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const fileKind = (mime: string, name: string) => (/pdf/i.test(mime) ? 'PDF' : /^image\//i.test(mime) ? 'Image' : /sheet|excel|csv/i.test(`${mime} ${name}`) ? 'Spreadsheet' : /word|document/i.test(mime) ? 'Document' : (name.split('.').pop() || 'File').toUpperCase());
 
-function TrailMessage({ e, answering, isBulk, bulkId, onErr }: { e: any; answering: boolean; isBulk: boolean; bulkId?: number; onErr: (e: any) => void }) {
+function TrailMessage({ e, answering, orderId, onErr }: { e: any; answering: boolean; orderId?: number; onErr: (e: any) => void }) {
 	const [images, setImages] = useState(false);
 	const [quotes, setQuotes] = useState(false);
 	const [preview, setPreview] = useState<any>(null);
@@ -358,7 +329,7 @@ function TrailMessage({ e, answering, isBulk, bulkId, onErr }: { e: any; answeri
 					{atts.map((a: any) => (
 						<span key={a.idx} className="att-chip" title={a.filename}>
 							<button className="att-open" onClick={() => setPreview(a)}><MdAttachFile /> <span className="truncate">{a.filename}</span> <span className="xs faint nowrap">{fileKind(a.mimeType, a.filename)} · {fmtSize(a.size || 0)}</span></button>
-							{isBulk && bulkId && /sheet|excel|csv|pdf/i.test(`${a.mimeType} ${a.filename}`) && <ReadCodes emailId={e.id} idx={a.idx} bulkId={bulkId} />}
+							{orderId && /sheet|excel|csv|pdf/i.test(`${a.mimeType} ${a.filename}`) && <ReadCodes emailId={e.id} idx={a.idx} conversationId={orderId} />}
 						</span>
 					))}
 				</div>

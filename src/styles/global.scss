@@ -2637,3 +2637,23 @@ input[type='range'] { accent-color: #2563EB; }
 .claude-reading.review { border-color: #F59E0B; background: #FFFBEB; }
 .claude-reading .review-flag { color: #B45309; }
 .review-reason { color: #B45309; }
+
+/* ---- Price table in a reply ---- */
+.price-editor { border: 1px solid var(--border, #E5E7EB); border-radius: 10px; padding: 10px 12px; margin: 12px 0; background: #fff; }
+.price-table input.qty { width: 84px; text-align: right; }
+.price-table input.qty.flag { border-color: #F59E0B; background: #FFFBEB; }
+.price-table tfoot td { font-size: 13px; border-top: 1px solid var(--border, #E5E7EB); }
+.price-table tr.grand td, .price-view tr.grand td { font-weight: 700; }
+.qty-flag { color: #B45309; }
+.avail { font-size: 12px; font-weight: 600; }
+.avail.yes { color: var(--green, #15803D); }
+.avail.no { color: var(--red, #B91C1C); }
+.book-search { position: relative; flex: 1; max-width: 520px; }
+.book-search .input { width: 100%; }
+.book-results { position: absolute; z-index: 30; top: 100%; left: 0; right: 0; background: #fff; border: 1px solid var(--border, #E5E7EB); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); max-height: 280px; overflow: auto; }
+.book-result { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 6px 10px; border: 0; background: transparent; cursor: pointer; font-size: 13px; &:hover { background: var(--hover, #F3F4F6); } }
+.price-view { border-collapse: collapse; margin: 8px 0; font-size: 13px; th, td { border: 1px solid #d6d3d1; padding: 5px 9px; } th { background: #fef3c7; font-weight: 600; } td:not(:first-child), th:not(:first-child) { text-align: right; white-space: nowrap; } }
+.instructions textarea { width: 100%; }
+.price-table td.num, .price-table th.num { white-space: nowrap; }
+.price-table td:last-child { width: 36px; }
+.price-editor select.input { min-width: 170px; }

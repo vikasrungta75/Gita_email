@@ -48,7 +48,7 @@ export const FACTS: Record<string, { label: string; question: string; kind: 'loo
 	kalyan_prices: { label: 'Kalyan subscription prices', question: 'Kalyan subscription prices (1 year, 5 years, life member)', kind: 'value' },
 	kalyan_modes: { label: 'Dispatch modes', question: 'Kalyan dispatch modes', kind: 'value' },
 	books: { label: 'Book code and title', question: 'Which book(s)? Type codes with quantities (e.g. 6 x 10, 1388 x 2)', kind: 'lookup', hint: 'books' },
-	availability: { label: 'Availability and count', question: 'Stock not uploaded for this book', kind: 'value', needsUpload: 'Main stock / Branch stock' },
+	availability: { label: 'Availability', question: 'Stock not uploaded for this book', kind: 'value', needsUpload: 'Main stock / Branch stock' },
 	price: { label: 'Price', question: 'Price of this book', kind: 'value', needsUpload: 'Book list (Suchi)' },
 	discount: { label: 'Discount', question: 'Discount', kind: 'value' },
 	postage: { label: 'Postage', question: 'Postage', kind: 'value' },

@@ -19,7 +19,10 @@ import { startBatch, addRows, finishBatch, confirmBatch, processBatches } from '
 import { enrichPending, enrichConversation, orderIdsIn, custnosIn, booksWithQty, markAllForEnrich } from '../server/email/enrich';
 import { saveEmailConfig, emailConfig } from '../server/email/config';
 import { queueSend, cancelSend, runSendQueue } from '../server/email/sendQueue';
-import { makeQuote, priceItems } from '../server/email/quote';
+import { priceTable, tableText, PRICE_TOKEN } from '../server/email/prices';
+import { checkComposed } from '../server/email/compose';
+import { FREE_BOOKS_EN, FREE_BOOKS_HI, QUOTATION_WORDS, STOCK_COUNT } from '../server/email/replyRules';
+import { outgoingFor } from '../server/email/signature';
 import { forgetStock } from '../server/stock/stock';
 import { writeXlsx } from '../server/xlsx';
 import { handle } from '../server/api';
@@ -227,10 +230,18 @@ assert.equal(kc.completeness, 100, JSON.stringify(kc.facts));
 const bk = await get(cBulk.id);
 assert.equal(bk.primary_group, 'bulk_order', `bulk group ${bk.business_category} ${bk.purposes}`);
 const bd = await draftOf(cBulk.id);
-assert.match(bd.body, /₹13,000/, 'book value 20×450 + 50×80');
-assert.match(bd.body, /20%/, 'bulk discount');
-assert.match(bd.body, /₹10,400/, 'total after 20% discount, postage free above ₹1,000');
+assert.ok(bd.body.includes(PRICE_TOKEN), 'the reply has the price table');
+const bulkOut = await outgoingFor(orgId, cBulk.id, bd.body);
+assert.match(bulkOut.text, /13,000\.00/, 'book value 20×450 + 50×80');
+assert.match(bulkOut.text, /20%/, 'bulk discount');
+assert.match(bulkOut.text, /10,400\.00/, 'amount to pay after 20% discount, postage free above ₹1,000');
+assert.match(bulkOut.html, /<table[^>]*>.*Unit price \(₹\).*Grand total \(amount to pay\).*10,400\.00/s, 'an HTML table in the email');
+assert.ok(!bulkOut.text.includes(PRICE_TOKEN) && !bulkOut.html.includes(PRICE_TOKEN), 'the token is replaced');
 assert.match(bd.body, /305201010035092/, 'bank details in a payment reply');
+assert.ok(!QUOTATION_WORDS.test(bd.body) && !QUOTATION_WORDS.test(bulkOut.text), 'acceptance 5: no quotation wording, even when the reader asked for a quotation');
+assert.match(bd.body, /Available/, 'availability as words');
+assert.ok(!STOCK_COUNT.test(bd.body) && !/\b(120|30)\b/.test(bulkOut.text.replace(/\d[\d,]*\.\d\d/g, '')), 'acceptance 7: no stock counts');
+assert.match(bd.body, /https:\/\/www\.gitapress\.org/, 'the website link in a purchase reply');
 assert.equal(bk.completeness, 100, JSON.stringify(bk.facts));
 const bulkReq = await one<any>('select * from bulk_requests where conversation_id=$1', [cBulk.id]);
 assert.equal(bulkReq.stage, 'received');
@@ -291,17 +302,20 @@ const after = await draftOf(cOrder.id);
 assert.equal(after.status, 'draft', 'a send that fails (no Gmail here) goes back to draft');
 assert.ok(after.last_error);
 
-// ── bulk quote ──
-const priced = await priceItems(orgId, [{ code: '9901', qty: 20 }, { code: '9902', qty: 50 }]);
-assert.equal(priced.totals.total, 10400);
-const quote = await makeQuote(orgId, admin.id, bulkReq.id, [{ code: '9901', qty: 20 }, { code: '9902', qty: 50 }]);
-assert.match(quote.quoteNo, /^GP-Q-\d{4}-\d{4}$/);
-const withQuote = await one<any>('select quote_pdf, stage from bulk_requests where id=$1', [bulkReq.id]);
-assert.equal(Buffer.from(withQuote.quote_pdf).subarray(0, 4).toString(), '%PDF');
-assert.equal(withQuote.stage, 'preparing');
-const bdr = await draftOf(cBulk.id);
-assert.ok(bdr.attachments.some((a: any) => a.kind === 'quote'), 'quote PDF attached to the reply');
-assert.match(bdr.body, new RegExp(quote.quoteNo));
+// ── price table ──
+const priced = await priceTable(orgId, [{ code: '9901', qty: 20, qty_stated: true }, { code: '9902', qty: 50, qty_stated: true }], { kind: 'bulk' });
+assert.equal(priced.total, 10400); assert.equal(priced.bookValue, 13000); assert.equal(priced.discount?.pct, 20);
+assert.ok(priced.lines.every((l) => l.available === true), 'Gorakhpur main + retail stock');
+const retailT = await priceTable(orgId, [{ code: '9902', qty: 2, qty_stated: false }], { kind: 'retail' });
+assert.equal(retailT.discount, null, 'no discount on retail'); assert.equal(retailT.postage, 70); assert.equal(retailT.total, 230);
+assert.deepEqual(retailT.defaultQty, ['9902'], 'a quantity not stated is flagged');
+const txt = tableText(priced, false);
+assert.match(txt, /Book\s+Quantity\s+Unit price \(₹\)\s+Total \(₹\)/); assert.match(txt, /Grand total \(amount to pay\)\s+10,400\.00/);
+assert.match(tableText(priced, true), /कुल देय राशि/, 'Hindi headings for a Hindi reply');
+// unavailable books say so, without counts; a branch in the reader's own city that has the book is named
+await q(`insert into book_titles (org_id, code, name, suchi_price) values ($1,'9903','Test Out Of Stock',25) on conflict do nothing`, [orgId]);
+const oos = await priceTable(orgId, [{ code: '9903', qty: 1, qty_stated: true }], { kind: 'retail' });
+assert.equal(oos.lines[0].available, false);
 
 // ── API ──
 const { token } = await issueSession(admin.id, { ip: '', ua: 'test' } as any);
@@ -671,6 +685,114 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		const p2 = prompts.find((x) => /where is my parcel/i.test(x.user));
 		assert.ok(p2 && /Corrections made by Gita Press staff/.test(p2.user) && /Temple event/.test(p2.user), 'corrections are examples in the prompt');
 		assert.equal((await get(unsure.id)).primary_group, 'others', 'a tab set by hand is not changed by Claude');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
+// ── acceptance 3–7 and the editable price table: Claude composes from the facts (a stand-in Claude answers here) ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const composeCalls: { system: string; user: string; model: string }[] = [];
+	let composeMode: 'good' | 'english' | 'quotation' = 'good';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		if (!body.tools) {
+			composeCalls.push({ system, user, model: body.model });
+			const facts = user.split('item and the {{PRICE_TABLE}} line):\n')[1] || '';
+			const hindi = /Reader's language: Hindi/.test(user);
+			const lines = facts.split('\n');
+			const extra = composeMode === 'english' ? 'We are glad to help you with your order today, dear reader.' : composeMode === 'quotation' ? 'Please find our formal quotation below.' : hindi ? 'आपकी सहायता करके हमें प्रसन्नता होगी।' : 'We are glad to help.';
+			const text = [lines[0], '', extra, ...lines.slice(1)].join('\n');
+			return new Response(JSON.stringify({ content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 5 } }), { status: 200 });
+		}
+		const msgs = user.slice(user.indexOf('Messages (oldest first)'));
+		if (/पुस्तकालय/.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', language: 'hi', confidence: 0.9, books: [{ title: 'Test Bhajan Sangrah', code: '', qty: 1, qty_stated: false }] });
+		if (/library free/i.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', language: 'en', confidence: 0.9, books: [{ title: 'Test Bhajan Sangrah', code: '', qty: 1, qty_stated: false }] });
+		if (/satsang/i.test(msgs)) return claudeAnswer({ category: 'bulk_order', language: 'en', confidence: 0.9, books: [
+			{ title: 'Test Gita Tattva Vivechani', code: '9901', qty: 50, qty_stated: true }, { title: 'Test Bhajan Sangrah', code: '', qty: 100, qty_stated: true },
+			{ title: 'परीक्षा', code: '9903', qty: 20, qty_stated: true }, { title: 'Test Bhajan Sangrah', code: '9902', qty: 0, qty_stated: false }] });
+		if (/मूल्य बताएं/.test(msgs)) return claudeAnswer({ category: 'retail_order', language: 'hi', confidence: 0.9, books: [{ title: 'Test Gita Tattva Vivechani', code: '9901', qty: 2, qty_stated: true }] });
+		return claudeAnswer({ category: 'others', confidence: 0.9 });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const freeHi = await send('free.hi@example.com', 'रमेश', 'पुस्तकालय हेतु पुस्तकें', 'नमस्ते, कृपया हमारे गाँव के पुस्तकालय के लिए परीक्षा भजन की पुस्तकें निःशुल्क भेजें।');
+		const freeEn = await send('free.en@example.com', 'Ramesh', 'Books for a library', 'Please send Test Bhajan Sangrah to our village library free of charge.');
+		const qty = await send('satsang@example.com', 'Satsang Mandal', 'Books for satsang', 'For our satsang we need 50 copies of Test Gita Tattva Vivechani, Test Bhajan Sangrah – 100 nos, code 9903 २० प्रति, and some more Bhajan Sangrah.');
+		const hiPrice = await send('mulya@example.com', 'सुरेश शर्मा', 'पुस्तक का मूल्य', 'कृपया तत्त्व विवेचनी की दो प्रतियों का मूल्य बताएं।');
+		let rounds = 0;
+		while ((await analysePending(orgId, 50)) > 0 && rounds++ < 5);
+		await enrichPending(orgId, Date.now() + 60_000);
+		const composed = await (await import('../server/email/compose')).composePending(orgId, Date.now() + 60_000, 20);
+		assert.ok(composed >= 4, `Claude composed the replies (${composed})`);
+		assert.ok(composeCalls.every((c) => c.model === 'claude-sonnet-5-5'), 'replies are written with the draft model');
+		assert.match(composeCalls[0].system, /Never use the words "quotation"/); assert.match(composeCalls[0].system, /Never state stock counts/);
+
+		// acceptance 3: Hindi in, Hindi out; English in, English out
+		const dHi = await draftOf(hiPrice.id), dEn = await draftOf(freeEn.id);
+		assert.match(dHi.model, /^compose:/); assert.match(dHi.body, /आपकी सहायता करके हमें प्रसन्नता होगी।/);
+		assert.match(dHi.body, /^आदरणीय/, 'Hindi greeting'); assert.ok(!/\bDear\b|Thank you|Payment can be made/.test(dHi.body), 'no English sentences in a Hindi reply');
+		assert.match(dEn.body, /^Dear/); assert.ok(!/आदरणीय|धन्यवाद/.test(dEn.body), 'no Hindi in an English reply');
+		assert.ok(checkComposed('आदरणीय जी,\n\nनमस्ते।', 'Dear Sir,\n\nThank you for writing to us.', { hindi: true, freeBooks: false }).some((p) => /Hindi/.test(p)), 'an English reply to a Hindi email is refused');
+		// acceptance 4: the exact free-books wording, in each language
+		assert.ok(dEn.body.includes(FREE_BOOKS_EN), 'English free-books wording');
+		assert.ok((await draftOf(freeHi.id)).body.includes(FREE_BOOKS_HI), 'Hindi free-books wording');
+		assert.ok(checkComposed(`Dear Sir,\n\n${FREE_BOOKS_EN}`, 'Dear Sir,\n\nWe cannot send free books.', { hindi: false, freeBooks: true }).length > 0, 'a reply without the exact wording is refused');
+		// acceptance 5: quotation wording is refused
+		composeMode = 'quotation';
+		const rq = await (await import('../server/email/compose')).composeDraft(qty.id);
+		assert.equal(rq.ok, false); assert.ok(rq.problems.some((p) => /quotation/.test(p)));
+		assert.ok(!QUOTATION_WORDS.test((await draftOf(qty.id)).body), 'the reply built from the records is kept');
+		composeMode = 'english';
+		const rh = await (await import('../server/email/compose')).composeDraft(hiPrice.id);
+		assert.equal(rh.ok, false, 'an English reply to a Hindi email is not used'); assert.match((await draftOf(hiPrice.id)).compose_error, /Hindi/);
+		composeMode = 'good';
+
+		// acceptance 6: quantities as the reader wrote them; none given → 1, flagged
+		const qc = await get(qty.id);
+		assert.equal(qc.primary_group, 'bulk_order');
+		const items = Object.fromEntries((qc.price_items as any[]).map((i) => [i.code, i]));
+		assert.equal(items['9901'].qty, 50, '"50 copies of …"'); assert.equal(items['9901'].qty_stated, true);
+		assert.equal(items['9902'].qty, 101, '"– 100 nos" (matched by title) plus one more without a quantity');
+		assert.equal(items['9903'].qty, 20, '"२० प्रति"');
+		const flagT = (await call('GET', `/api/emails/${hiPrice.id}`)).data.prices;
+		assert.equal(flagT.lines[0].qty, 2);
+		const free1 = (await call('GET', `/api/emails/${freeEn.id}`)).data.prices;
+		assert.deepEqual(free1.defaultQty, ['9902'], 'quantity not stated → 1 and flagged for the UI');
+		// acceptance 7: availability words, never counts
+		const qOut = await outgoingFor(orgId, qty.id, (await draftOf(qty.id)).body);
+		assert.match((await draftOf(qty.id)).body, /Test Out Of Stock: \[\[ok: Currently unavailable\]\]/);
+		assert.ok(!STOCK_COUNT.test(qOut.text) && !/\b120\b|\b30 copies/.test(qOut.text));
+
+		// the price table: edit books and quantities; prices come from the book list; Recompose uses the table
+		const ed = await call('PUT', `/api/emails/${qty.id}/price-items`, { items: [{ code: '9901', qty: 7, unit: 1 }, { code: '9902', qty: 3 }] });
+		assert.equal(ed.status, 200, JSON.stringify(ed.data));
+		assert.equal(ed.data.lines[0].unit, 450, 'the unit price is the book list price, whatever is sent');
+		assert.equal(ed.data.bookValue, 7 * 450 + 3 * 80); assert.equal(ed.data.edited, true);
+		const found = await call('GET', '/api/books/search?q=Bhajan');
+		assert.ok(found.data.some((b: any) => b.code === '9902' && b.price === 80), 'catalogue search by title');
+		assert.ok((await call('GET', '/api/books/search?q=9901')).data[0].code === '9901', 'and by code');
+		composeCalls.length = 0;
+		const rc = await call('POST', `/api/emails/${qty.id}/recompose`, { instructions: 'Mention that we can send the books by registered post.' });
+		assert.equal(rc.status, 200, JSON.stringify(rc.data)); assert.equal(rc.data.ok, true, JSON.stringify(rc.data.problems));
+		assert.match(composeCalls[0].user, /Mention that we can send the books by registered post\./, 'the instructions go to Claude');
+		assert.match(composeCalls[0].user, /Test Gita Tattva Vivechani \(code 9901\)\s+7\s+450\.00\s+3,150\.00/, 'Claude sees the edited table');
+		assert.equal(rc.data.draft.instructions, 'Mention that we can send the books by registered post.', 'the instructions stay with the reply');
+		const out2 = await outgoingFor(orgId, qty.id, rc.data.draft.body);
+		assert.match(out2.text, /3,150\.00/); assert.ok(!/9903/.test(out2.text), 'removed books are gone');
+		// back to the books in the email
+		const back = await call('PUT', `/api/emails/${qty.id}/price-items`, { reset: true });
+		assert.equal(back.data.edited, false); assert.ok(back.data.lines.some((l: any) => l.code === '9903'));
 	} finally {
 		(globalThis as any).fetch = realFetch;
 		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
