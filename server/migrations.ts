@@ -1152,4 +1152,25 @@ update conversations set needs_analysis = true, analysis_model = null, ai_retry_
 alter table emails add column if not exists body_html text;
 alter table emails add column if not exists html_checked boolean not null default false;
 ` },
+{ id: '020_claude_categories', sql: String.raw`
+-- what Claude read out of each email (category, language, confidence, books with quantities, numbers, reasoning)
+alter table conversations add column if not exists ai_extract jsonb;
+alter table conversations add column if not exists needs_review boolean not null default false;
+alter table conversations add column if not exists review_reason text;
+alter table conversations add column if not exists analysis_version int not null default 0;
+create index if not exists conversations_needs_review on conversations (org_id) where needs_review;
+-- corrections made in Needs review, used as examples in every analysis
+create table if not exists classification_corrections (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  conversation_id bigint references conversations(id) on delete set null,
+  subject text, snippet text,
+  from_category text, to_category text not null, to_sub_tag text, note text,
+  active boolean not null default true,
+  created_by text, created_at timestamptz not null default now()
+);
+create index if not exists classification_corrections_org on classification_corrections (org_id, created_at desc);
+-- tracking requests now have their own tab
+update conversations set primary_group='order_status', sub_tags='{}' where primary_group='order_issues' and 'tracking' = any(sub_tags);
+` },
 ];

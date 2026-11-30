@@ -1,6 +1,6 @@
 /**
  * Emails, laid out like Outlook: the list on the left, the reading pane on the right (or below, or off).
- * Tabs: All · the six groups · Bulk orders and quotes · Open questions · Not for reply. An email appears here only once
+ * Tabs: All · the groups (from Claude's category) · Bulk orders and quotes · Open questions · Needs review · Not for reply. An email appears here only once
  * the AI has analysed it; until then it is not shown at all (progress: Settings → AI).
  * Search, filters on every column, sorting on every column, saved views and keyboard shortcuts
  * (j / k next and previous, / search, Enter open, Esc close).
@@ -24,17 +24,18 @@ export default function Emails() {
 	const meta = useQuery({ queryKey: ['emails-meta'], queryFn: () => api('/emails/meta'), refetchInterval: 60_000 });
 	const setTab = (t: string) => { const n = new URLSearchParams(); n.set('tab', t); if (sp.get('view')) n.set('view', sp.get('view')!); setSp(n); };
 	const m = meta.data;
-	const count = (g: string, statuses = ['pending', 'ready', 'queued']) => (m?.counts || []).filter((c: any) => (g === 'all' ? !c.nfr : g === 'not_for_reply' ? c.nfr : !c.nfr && c.g === g) && (g === 'not_for_reply' || statuses.includes(c.s))).reduce((a: number, c: any) => a + c.n, 0);
+	const count = (g: string, statuses = ['pending', 'ready', 'queued']) => (m?.counts || []).filter((c: any) => (g === 'all' ? !c.nfr : g === 'not_for_reply' ? c.nfr : g === 'vendor' ? c.g === 'vendor' : !c.nfr && c.g === g) && (g === 'not_for_reply' || g === 'vendor' || statuses.includes(c.s))).reduce((a: number, c: any) => a + c.n, 0);
 	const tabs = [
 		{ k: 'all', l: 'All', n: count('all') },
 		...(m?.groups || []).map((g: any) => ({ k: g.key, l: g.label, n: count(g.key) })),
 		{ k: 'bulk', l: 'Bulk orders and quotes', n: m?.bulkOpen },
 		{ k: 'questions', l: 'Open questions', n: m?.openQuestions },
+		{ k: 'needs_review', l: 'Needs review', n: m?.needsReview },
 		{ k: 'not_for_reply', l: 'Not for reply', n: count('not_for_reply') },
 	];
 	return (
 		<>
-			<PageHead kw="Emails" sub="Every email that needs a reply, sorted into six groups. Gita Mail fills in what it can find (green) and asks a specific question for what is missing (yellow). Nothing is sent until you press Send." />
+			<PageHead kw="Emails" sub="Every email that needs a reply, sorted by Claude into tabs. Gita Mail fills in what it can find (green) and asks a specific question for what is missing (yellow). Nothing is sent until you press Send." />
 			<div className="tabs email-tabs" role="tablist">
 				{tabs.map((t) => (
 					<button key={t.k} role="tab" aria-selected={tab === t.k} className={tab === t.k ? 'on' : ''} onClick={() => setTab(t.k)}>
@@ -177,7 +178,8 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 										<td className="small" style={{ maxWidth: 180 }}><div className="truncate"><b>{r.from_name || r.from_address}</b></div></td>
 										<td className="small" style={{ maxWidth: 380 }}>
 											<div className="truncate">{r.has_attachments && <MdAttachFile className="faint" />} {r.subject || '(no subject)'}</div>
-											<div className="xs faint truncate">{r.questions > 0 ? `${r.questions} question${r.questions > 1 ? 's' : ''} · ` : ''}{r.snippet}</div>
+											{r.needs_review && r.review_reason ? <div className="xs review-reason truncate" title={r.review_reason}>Needs review: {r.review_reason}</div>
+												: <div className="xs faint truncate">{r.questions > 0 ? `${r.questions} question${r.questions > 1 ? 's' : ''} · ` : ''}{r.snippet}</div>}
 										</td>
 										<td className="xs">{(meta.groups.find((g: any) => g.key === r.primary_group) || {}).label}{r.sub_tags?.[0] ? <div className="faint">{meta.subTags[r.sub_tags[0]]}</div> : null}</td>
 										<td className="xs faint" style={{ maxWidth: 160 }}>{(r.mailboxes || []).map((a: string) => a.split('@')[0]).join(', ')}</td>

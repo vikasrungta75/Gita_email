@@ -26,12 +26,21 @@ import { handle } from '../server/api';
 import { composeOutgoing, splitBody, signatureSettings, DEFAULT_SIGNATURE_HI } from '../server/email/signature';
 import { HEAD_OFFICE } from '../server/branding';
 import { aiProvider, aiModel } from '../server/ai/llm';
-import { loadAiConfig } from '../server/ai/config';
+import { loadAiConfig, aiConfig } from '../server/ai/config';
 import { analysisCoverage } from '../server/analyze';
 import { migrations } from '../server/migrations';
 import { rulesRequested, clearAiPause } from '../server/ai/llm';
 import { encrypt } from '../server/crypto';
 import { sanitizeEmailHtml } from '../server/email/html';
+
+/** A stand-in for Claude in tests: answers /v1/messages with a record_analysis tool call. */
+const isClaude = (url: any) => String(url).includes('api.anthropic.com');
+function claudeAnswer(gita: any = {}, extra: any = {}) {
+	return new Response(JSON.stringify({
+		content: [{ type: 'tool_use', name: 'record_analysis', input: { requires_reply: true, business_category: 'book_orders', summary: 'Stand-in analysis', gita: { category: 'others', confidence: 0.9, language: 'en', ...gita }, ...extra } }],
+		usage: { input_tokens: 10, output_tokens: 5 },
+	}), { status: 200 });
+}
 
 // ── pricing rules ──
 const F = DEFAULTS.freight, D = DEFAULTS.discount;
@@ -197,8 +206,7 @@ const get = (id: number) => one<any>('select * from conversations where id=$1', 
 const draftOf = (id: number) => one<any>('select * from reply_drafts where conversation_id=$1', [id]);
 
 const o = await get(cOrder.id);
-assert.equal(o.primary_group, 'order_issues', `order group: ${o.business_category}/${o.subcategory}`);
-assert.ok(['tracking', 'not_received'].includes(o.sub_tags[0]), `order sub-tag ${o.sub_tags}`);
+assert.ok(o.primary_group === 'order_status' || (o.primary_group === 'order_issues' && o.sub_tags[0] === 'not_received'), `order group: ${o.primary_group}/${o.sub_tags} from ${o.business_category}/${o.subcategory}`);
 assert.equal(o.completeness, 100, `order complete: ${JSON.stringify(o.facts)}`);
 assert.equal(o.reply_status, 'ready');
 const od = await draftOf(cOrder.id);
@@ -402,50 +410,60 @@ const os = (await getOrg(orgId, true)).settings as any;
 assert.equal(os.replySignatureHi, 'सादर,\nकल्याण कार्यालय'); assert.equal(os.replyLogo, false);
 await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLogo: true } });
 
-// ── Settings → AI: provider, model and encrypted keys; .env is the fallback ──
+// ── Settings → AI: Claude only, a model for reading and one for replies, encrypted key; .env is the fallback ──
 {
-	const envBefore = { p: process.env.AI_PROVIDER, g: process.env.GEMINI_API_KEY, a: process.env.ANTHROPIC_API_KEY };
-	process.env.AI_PROVIDER = 'heuristic'; delete process.env.GEMINI_API_KEY; delete process.env.ANTHROPIC_API_KEY;
-	const fakeKey = 'AIzaTEST-not-a-real-key-1234567890abcd';
-	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'bad model!' })).status, 400, 'model names are checked');
-	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiKey: 'short' })).status, 400, 'obviously wrong keys are refused');
-	const saved = await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: fakeKey });
-	assert.equal(saved.status, 200, JSON.stringify(saved.data));
-	assert.equal(saved.data.effective.provider, 'gemini'); assert.equal(saved.data.effective.model, 'gemini-3.5-flash-lite');
-	assert.ok(!JSON.stringify(saved.data).includes(fakeKey), 'the key is never sent back'); assert.equal(saved.data.keys.gemini.hint, '…abcd');
-	const raw = (await one<any>("select value::text as v from app_settings where key='ai'")).v;
-	assert.ok(!raw.includes(fakeKey), 'the key is stored encrypted');
-	assert.equal(aiProvider(), 'gemini'); assert.equal(aiModel(), 'gemini-3.5-flash-lite');
-	const audits = await one<any>("select count(*)::int n from audit_log where action='settings.ai' and details::text like $1", [`%${fakeKey}%`]).catch(() => ({ n: 0 }));
-	assert.equal(audits.n, 0, 'the key is not in the audit log');
-	// Claude chosen without a key: the rules engine is used, not a failing call
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	process.env.AI_PROVIDER = 'heuristic'; delete process.env.ANTHROPIC_API_KEY;
+	const fakeKey = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini' })).status, 400, 'Gemini is no longer offered');
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'bad model!' })).status, 400, 'model names are checked');
+	assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicKey: 'short' })).status, 400, 'obviously wrong keys are refused');
+	// Claude chosen without a key: no AI, not a failing call
 	await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5' });
 	assert.equal(aiProvider(), 'heuristic');
-	const t = await call('POST', '/api/settings/ai/test', { provider: 'anthropic' });
+	const t = await call('POST', '/api/settings/ai/test', {});
 	assert.equal(t.data.ok, false); assert.match(t.data.message, /No API key/);
+	const saved = await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', draftModel: 'claude-sonnet-5-5', anthropicKey: fakeKey });
+	assert.equal(saved.status, 200, JSON.stringify(saved.data));
+	assert.equal(saved.data.effective.provider, 'anthropic'); assert.equal(saved.data.effective.model, 'claude-haiku-5-5'); assert.equal(saved.data.effective.draftModel, 'claude-sonnet-5-5');
+	assert.ok(!JSON.stringify(saved.data).includes(fakeKey), 'the key is never sent back'); assert.equal(saved.data.keys.anthropic.hint, '…abcd');
+	assert.equal(saved.data.keys.gemini, undefined, 'no Gemini key');
+	const raw = (await one<any>("select value::text as v from app_settings where key='ai'")).v;
+	assert.ok(!raw.includes(fakeKey), 'the key is stored encrypted');
+	assert.equal(aiProvider(), 'anthropic'); assert.equal(aiModel(), 'claude-haiku-5-5'); assert.equal(aiModel('draft'), 'claude-sonnet-5-5');
+	const audits = await one<any>("select count(*)::int n from audit_log where action='settings.ai' and details::text like $1", [`%${fakeKey}%`]).catch(() => ({ n: 0 }));
+	assert.equal(audits.n, 0, 'the key is not in the audit log');
+	// defaults: Haiku reads, Sonnet writes
+	await call('PUT', '/api/settings/ai', { anthropicModel: '', draftModel: '' });
+	assert.equal(aiModel(), 'claude-haiku-5-5'); assert.equal(aiModel('draft'), 'claude-sonnet-5-5');
+	// an installation that had chosen Gemini falls back to .env
+	await q(`update app_settings set value = value || '{"provider":"gemini"}'::jsonb where key='ai'`); await loadAiConfig(true);
+	assert.equal(aiConfig().provider, 'env');
 	// remove the saved key and go back to .env
-	await call('PUT', '/api/settings/ai', { provider: 'env', geminiKey: null, geminiModel: '' });
+	await call('PUT', '/api/settings/ai', { provider: 'env', anthropicKey: null, anthropicModel: '' });
 	const back = await call('GET', '/api/settings/ai');
-	assert.equal(back.data.keys.gemini.set, false); assert.equal(back.data.provider, 'env');
+	assert.equal(back.data.keys.anthropic.set, false); assert.equal(back.data.provider, 'env');
 	assert.equal(aiProvider(), 'heuristic');
-	process.env.GEMINI_API_KEY = 'AIzaENV-key-0000000000000000000000';
-	process.env.AI_PROVIDER = 'gemini';
+	process.env.ANTHROPIC_API_KEY = 'sk-ant-ENV-key-0000000000000000000000';
+	process.env.AI_PROVIDER = 'anthropic';
 	await loadAiConfig(true);
-	assert.equal(aiProvider(), 'gemini', '.env still works when Settings says "as in .env"');
-	assert.equal((await call('GET', '/api/settings/ai')).data.keys.gemini.source, 'env');
-	for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['GEMINI_API_KEY', envBefore.g], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+	assert.equal(aiProvider(), 'anthropic', '.env still works when Settings says "as in .env"');
+	assert.equal((await call('GET', '/api/settings/ai')).data.keys.anthropic.source, 'env');
+	process.env.AI_PROVIDER = 'gemini';
+	assert.equal(aiProvider(), 'anthropic', 'AI_PROVIDER=gemini in an old .env uses Claude when its key is there');
+	for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 	await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 }
 
-// ── threads the rules engine analysed are analysed again by the AI (a stand-in Gemini answers here) ──
+// ── threads the rules engine analysed are analysed again by the AI (a stand-in Claude answers here) ──
 {
 	const realFetch = globalThis.fetch;
 	let calls = 0, fail = false;
 	(globalThis as any).fetch = async (url: any, init: any) => {
-		if (!String(url).includes('generativelanguage')) return realFetch(url, init);
+		if (!isClaude(url)) return realFetch(url, init);
 		calls++;
-		if (fail) return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 500 });
-		return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{}' }] } }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } }), { status: 200 });
+		if (fail) return new Response(JSON.stringify({ error: { message: 'boom' } }), { status: 400 });
+		return claudeAnswer();
 	};
 	try {
 		await q("update conversations set analysis_model='remail-heuristic-v1', ai_retry_at=null, needs_analysis=false where org_id=$1 and message_count > 0", [orgId]);
@@ -454,20 +472,20 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		const before = await analysisCoverage(orgId);
 		assert.equal(before.aiOn, false, 'no AI yet'); assert.ok(before.by_rules > 0);
 		assert.equal(await analysePending(orgId, 50), 0, 'without an AI nothing is analysed again');
-		// switch to Gemini in Settings, automated mail excluded
-		assert.equal((await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: 'AIzaTEST-not-a-real-key-1234567890abcd', analyseAll: false })).status, 200);
+		// switch to Claude in Settings, automated mail excluded
+		assert.equal((await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', anthropicKey: 'sk-ant-TEST-not-a-real-key-1234567890abcd', analyseAll: false })).status, 200);
 		const cov = await call('GET', '/api/settings/ai/coverage');
 		assert.equal(cov.data.aiOn, true); const autoCount = (await one<any>('select count(*)::int n from conversations where org_id=$1 and message_count > 0 and is_automated', [orgId])).n;
 		assert.ok(autoCount >= 1); assert.equal(cov.data.waiting_for_ai, cov.data.by_rules - autoCount, 'automated threads wait only when analyseAll is on');
 		const n1 = await analysePending(orgId, 100);
 		assert.ok(n1 > 0 && calls > 0, 'rules threads were analysed by the AI');
-		const left = await one<any>("select count(*) filter (where analysis_model like 'remail-heuristic%')::int as rules, count(*) filter (where analysis_model = 'gemini-3.5-flash-lite')::int as ai from conversations where org_id=$1 and message_count > 0", [orgId]);
+		const left = await one<any>("select count(*) filter (where analysis_model like 'remail-heuristic%')::int as rules, count(*) filter (where analysis_model = 'claude-haiku-5-5')::int as ai from conversations where org_id=$1 and message_count > 0", [orgId]);
 		assert.equal(left.rules, autoCount, 'only the automated threads stay with the rules'); assert.ok(left.ai >= n1);
 		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'remail-heuristic-v1');
 		// automated mail too
 		await call('PUT', '/api/settings/ai', { analyseAll: true });
 		await analysePending(orgId, 100);
-		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'gemini-3.5-flash-lite', 'automated mail is analysed by the AI when switched on');
+		assert.equal((await one<any>('select analysis_model from conversations where id=$1', [auto.id])).analysis_model, 'claude-haiku-5-5', 'automated mail is analysed by the AI when switched on');
 		// a failing AI does not loop: each thread is tried once, then waits 30 minutes
 		await q("update conversations set analysis_model='remail-heuristic-v1', ai_retry_at=null where org_id=$1 and message_count > 0", [orgId]);
 		fail = true; calls = 0;
@@ -489,7 +507,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 // ── the mail trail includes replies sent from Gita Mail that Gmail has not synced back yet, once ──
 {
 	const conv = await one<any>("select c.id, (select mailbox_id from emails e where e.conversation_id=c.id limit 1) as mb from conversations c where c.org_id=$1 and c.message_count > 0 order by c.id limit 1", [orgId]);
-	await q("update conversations set needs_analysis=false, analysis_model='gemini-3.5-flash-lite' where id=$1", [conv.id]);
+	await q("update conversations set needs_analysis=false, analysis_model='claude-haiku-5-5' where id=$1", [conv.id]);
 	const d = await one<any>(`insert into reply_drafts (org_id, conversation_id, body, generated_body, status, sent_at, provider_message_id, send_mailbox_id, to_addresses, subject)
 		values ($1, $2, 'Dear reader,\nYour books were sent.\nRegards', '', 'sent', now(), 'trail-test-1', $3, '{reader@example.com}', 'Re: test') returning id`, [orgId, conv.id, conv.mb]);
 	const t1 = await call('GET', `/api/emails/${conv.id}`);
@@ -505,13 +523,13 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 
 // ── AI only: the rules engine is not used unless chosen; waiting emails are not in the Emails tabs ──
 {
-	const envBefore = { p: process.env.AI_PROVIDER, g: process.env.GEMINI_API_KEY, a: process.env.ANTHROPIC_API_KEY };
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
 	const realFetch = globalThis.fetch;
 	let fail = false;
 	(globalThis as any).fetch = async (url: any, init: any) => {
-		if (!String(url).includes('generativelanguage')) return realFetch(url, init);
-		if (fail) return new Response(JSON.stringify({ error: { message: 'model overloaded' } }), { status: 500 });
-		return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"requires_reply": true, "business_category": "book_orders"}' }] } }], usageMetadata: {} }), { status: 200 });
+		if (!isClaude(url)) return realFetch(url, init);
+		if (fail) return new Response(JSON.stringify({ error: { message: 'model overloaded' } }), { status: 400 });
+		return claudeAnswer();
 	};
 	try {
 		// the one-time clean-up: rules analysis and its untouched drafts go, edited drafts stay, the emails wait for the AI
@@ -526,7 +544,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		assert.equal(after[0].drafts, 0, 'untouched rules draft removed'); assert.equal(after[1].drafts, 1, 'edited draft kept');
 
 		// no AI set up and the rules engine not chosen: nothing is analysed, everything waits, nothing shows in Emails
-		delete process.env.AI_PROVIDER; delete process.env.GEMINI_API_KEY; delete process.env.ANTHROPIC_API_KEY;
+		delete process.env.AI_PROVIDER; delete process.env.ANTHROPIC_API_KEY;
 		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 		assert.equal(rulesRequested(), false);
 		await q('update conversations set needs_analysis=true, ai_retry_at=null where org_id=$1 and message_count > 0', [orgId]);
@@ -546,7 +564,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 
 		// the AI fails: still waiting (not rules), tried again later (failing before saving: saving starts the worker)
 		fail = true;
-		await call('PUT', '/api/settings/ai', { provider: 'gemini', geminiModel: 'gemini-3.5-flash-lite', geminiKey: 'AIzaTEST-not-a-real-key-1234567890abcd', analyseAll: true });
+		await call('PUT', '/api/settings/ai', { provider: 'anthropic', anthropicModel: 'claude-haiku-5-5', anthropicKey: 'sk-ant-TEST-not-a-real-key-1234567890abcd', analyseAll: true });
 		await q('update conversations set ai_retry_at=null where org_id=$1', [orgId]);
 		await q("update ai_state set paused_until=null where id=1").catch(() => {});
 		await analysePending(orgId, 3);
@@ -570,11 +588,97 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		assert.equal(rulesRequested(), true);
 	} finally {
 		(globalThis as any).fetch = realFetch;
-		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['GEMINI_API_KEY', envBefore.g], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
 		await q("update ai_state set paused_until=null where id=1").catch(() => {});
 	}
 }
+// ── acceptance 1 and 2: Claude sorts emails (a stand-in Claude answers here); corrections and Needs review ──
+{
+	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
+	const realFetch = globalThis.fetch;
+	const prompts: { system: string; user: string }[] = [];
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		if (!isClaude(url)) return realFetch(url, init);
+		const body = JSON.parse(init.body);
+		const system = (Array.isArray(body.system) ? body.system.map((x: any) => x.text).join('\n') : body.system) || '';
+		const user = String(body.messages?.[0]?.content || '');
+		prompts.push({ system, user });
+		const msgs = user.slice(user.indexOf('Messages (oldest first)'));
+		if (/Kotak/i.test(msgs)) return claudeAnswer({ category: 'vendor', confidence: 0.95, reasoning: 'A bank offering to open accounts for Gita Press; not a book order.' }, { business_category: 'sales_proposal' });
+		if (/where is my parcel/i.test(msgs)) return claudeAnswer({ category: 'order_status', confidence: 0.9, order_numbers: ['GPHO 990001'], reasoning: 'Asks where an order already placed is.' });
+		if (/free of charge/i.test(msgs)) return claudeAnswer({ category: 'retail_order', sub_tag: 'free_books', confidence: 0.9, books: [{ title: 'Sundarkand', code: '', qty: 1, qty_stated: false }] });
+		if (/copies of Sundarkand/i.test(msgs)) return claudeAnswer({ category: 'bulk_order', confidence: 0.92, books: [{ title: 'Sundarkand', code: '', qty: 50, qty_stated: true }, { title: 'Hanuman Chalisa', code: '', qty: 0, qty_stated: false }] });
+		return claudeAnswer({ category: 'bulk_order', confidence: 0.4, needs_review: true, review_reason: 'Mentions books and a temple but does not clearly ask to buy.' });
+	};
+	try {
+		process.env.AI_PROVIDER = 'anthropic'; process.env.ANTHROPIC_API_KEY = 'sk-ant-TEST-not-a-real-key-1234567890abcd';
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true); await clearAiPause();
+		await q('update conversations set needs_analysis=false where org_id=$1', [orgId]);
+		const kotak = await send('rm.corporate@kotak.example.com', 'Kotak Mahindra Bank', 'Proposal: corporate account opening for Gita Press', 'Dear Sir, Kotak Mahindra Bank would like to propose a corporate current account and salary accounts for your staff. We can also offer a bulk payment solution for your orders. Please share a convenient time.');
+		const track = await send('meera.track@example.com', 'Meera', 'Order GPHO_990001', 'Namaste, I ordered books last week (order GPHO_990001). Where is my parcel? Please send the tracking number.');
+		const free = await send('free.books@example.com', 'Suresh', 'Books for our village library', 'Please send Sundarkand free of charge for our village library.');
+		const bulk = await send('mandir.bulk@example.com', 'Ram Mandir Samiti', 'Order for our yagya', 'We need 50 copies of Sundarkand and some Hanuman Chalisa for the yagya. Please tell us the cost.');
+		const unsure = await send('unsure@example.com', 'Gopal', 'Temple event', 'We are holding a big event at our temple next month with many devotees and Gita Press books.');
+		await clearAiPause();
+		let rounds = 0;
+		while ((await analysePending(orgId, 50)) > 0 && rounds++ < 5);
+		await enrichPending(orgId, Date.now() + 60_000);
+		assert.ok(prompts.length >= 5, 'Claude was asked');
+		assert.match(prompts[0].system, /There must be an explicit request to purchase books in bulk/, 'the bulk-order rule is in every analysis');
+		assert.match(prompts[0].system, /banks \(account opening/, 'vendors are defined');
+
+		const k = await get(kotak.id);
+		assert.equal(k.primary_group, 'vendor', 'acceptance 1: the Kotak Bank proposal is a vendor, not a bulk order');
+		assert.equal(k.not_for_reply, true, 'vendors are not for reply');
+		assert.ok(!(await one<any>('select 1 as x from bulk_requests where conversation_id=$1', [kotak.id])), 'and not in Bulk orders');
+		assert.ok((await call('GET', '/api/emails?tab=vendor')).data.rows.some((r: any) => r.id === kotak.id), 'it is in the Vendor tab');
+		assert.ok(!(await call('GET', '/api/emails?tab=bulk_order')).data.rows.some((r: any) => r.id === kotak.id));
+
+		const t2 = await get(track.id);
+		assert.equal(t2.primary_group, 'order_status', 'acceptance 2: a tracking enquiry is Order status / tracking, not a bulk order');
+		assert.equal(t2.ai_extract.order_numbers[0], 'GPHO 990001'); assert.equal(t2.ai_extract.language, 'en');
+		const f2 = await get(free.id);
+		assert.equal(f2.primary_group, 'retail_order'); assert.deepEqual(f2.sub_tags, ['free_books'], 'free-book requests are a retail sub-tag');
+		const b2 = await get(bulk.id);
+		assert.equal(b2.primary_group, 'bulk_order');
+		assert.deepEqual(b2.ai_extract.books.map((x: any) => [x.title, x.qty, x.qty_stated]), [['Sundarkand', 50, true], ['Hanuman Chalisa', 1, false]], 'quantities read; none stated means 1, flagged');
+
+		// Needs review: Claude's reason is shown; one click corrects it and the correction becomes an example
+		const u = await get(unsure.id);
+		assert.equal(u.needs_review, true); assert.match(u.review_reason, /does not clearly ask to buy/);
+		const rv = await call('GET', '/api/emails?tab=needs_review');
+		assert.ok(rv.data.rows.some((r: any) => r.id === unsure.id && /clearly/.test(r.review_reason)), 'in the Needs review tab with the reason');
+		assert.ok((await call('GET', '/api/emails/meta')).data.needsReview >= 1);
+		assert.equal((await call('PATCH', `/api/emails/${unsure.id}`, { primary_group: 'others', sub_tags: [] })).status, 200);
+		const u2 = await get(unsure.id);
+		assert.equal(u2.needs_review, false); assert.equal(u2.primary_group, 'others'); assert.equal(u2.group_locked, true);
+		const corr = await one<any>('select * from classification_corrections where conversation_id=$1', [unsure.id]);
+		assert.equal(corr.from_category, 'bulk_order'); assert.equal(corr.to_category, 'others');
+		assert.ok(!(await call('GET', '/api/emails?tab=needs_review')).data.rows.some((r: any) => r.id === unsure.id), 'out of Needs review');
+		// "Claude is right" also clears it, without a correction
+		await q('update conversations set needs_review=true where id=$1', [b2.id]);
+		await call('PATCH', `/api/emails/${b2.id}`, { reviewed: true });
+		assert.equal((await get(b2.id)).needs_review, false);
+		assert.equal((await one<any>('select count(*)::int n from classification_corrections where conversation_id=$1', [b2.id])).n, 0);
+
+		// unanswered emails are read again by a new version of the analysis, and stay visible meanwhile; corrections go in the prompt
+		await q('update conversations set analysis_version=1, ai_retry_at=null where id=$1', [track.id]);
+		assert.ok((await call('GET', '/api/emails?tab=order_status')).data.rows.some((r: any) => r.id === track.id), 'still shown while waiting to be read again');
+		prompts.length = 0;
+		await analysePending(orgId, 50);
+		assert.equal((await get(track.id)).analysis_version, 2, 'read again');
+		const p2 = prompts.find((x) => /where is my parcel/i.test(x.user));
+		assert.ok(p2 && /Corrections made by Gita Press staff/.test(p2.user) && /Temple event/.test(p2.user), 'corrections are examples in the prompt');
+		assert.equal((await get(unsure.id)).primary_group, 'others', 'a tab set by hand is not changed by Claude');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		for (const [k, v] of [['AI_PROVIDER', envBefore.p], ['ANTHROPIC_API_KEY', envBefore.a]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+		await q("delete from app_settings where key='ai'"); await loadAiConfig(true);
+		await q("update ai_state set paused_until=null where id=1").catch(() => {});
+	}
+}
+
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
 {
 	const clean = sanitizeEmailHtml('<p onclick="x()">नमस्ते</p><script>alert(1)</script><iframe src="https://evil"></iframe><a href="javascript:alert(1)">x</a><img src="https://track.example/p.gif" width="1" height="1"><img src="https://cdn.example/logo.png"><table><tr><td>Sundarkand</td><td>100</td></tr></table>');
@@ -635,7 +739,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);
 	assert.ok(convs.length >= 3);
-	await q("update conversations set analysis_model='gemini-3.5-flash-lite', needs_analysis=false where id = any($1)", [convs.slice(0, 2).map((c: any) => c.id)]);
+	await q("update conversations set analysis_model='claude-haiku-5-5', needs_analysis=false where id = any($1)", [convs.slice(0, 2).map((c: any) => c.id)]);
 	await q("update conversations set analysis_model=null, needs_analysis=true where org_id=$1 and not (id = any($2))", [orgId, convs.slice(0, 2).map((c: any) => c.id)]);
 	const allThreads = (await one<any>('select count(*)::int n from conversations where org_id=$1', [orgId])).n;
 	const counts = await call('GET', '/api/system/delete-emails');

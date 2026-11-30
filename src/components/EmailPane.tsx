@@ -115,7 +115,8 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 				<select className="input sm" disabled={!analyst} value={c.primary_group || ''} onChange={(e) => tag.mutate({ primary_group: e.target.value, sub_tags: [] })} aria-label="Group">
 					{groups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
 				</select>
-				{group?.subTags?.length > 0 && <select className="input sm" disabled={!analyst} value={c.sub_tags?.[0] || ''} onChange={(e) => tag.mutate({ primary_group: c.primary_group, sub_tags: [e.target.value] })} aria-label="Sub-tag">
+				{group?.subTags?.length > 0 && <select className="input sm" disabled={!analyst} value={c.sub_tags?.[0] || ''} onChange={(e) => tag.mutate({ primary_group: c.primary_group, sub_tags: e.target.value ? [e.target.value] : [] })} aria-label="Sub-tag">
+					{c.primary_group === 'retail_order' && <option value="">No sub-tag</option>}
 					{group.subTags.map((t: string) => <option key={t} value={t}>{meta.subTags[t] || t}</option>)}
 				</select>}
 				<select className="input sm" disabled={!analyst} value={c.criticality || ''} onChange={(e) => tag.mutate({ criticality: e.target.value })} aria-label="Criticality" style={{ color: LEVEL_COLOR[c.criticality] }}>
@@ -128,6 +129,7 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 				<button className="btn ghost sm" disabled={!analyst} onClick={() => tag.mutate({ not_for_reply: !c.not_for_reply })}>{c.not_for_reply ? 'Needs a reply' : 'Not for reply'}</button>
 				<button className="btn ghost icon sm" title="Look up the facts again" aria-label="Look up the facts again" onClick={() => recheck.mutate()}><MdRefresh /></button>
 			</div>
+			<ClaudeReading c={c} groups={groups} subTags={meta?.subTags || {}} analyst={analyst} onReviewed={() => tag.mutate({ reviewed: true })} />
 
 			{/* 1. questions at the top */}
 			{questions.length > 0 && !c.not_for_reply && (
@@ -415,5 +417,27 @@ function AttachmentPreview({ emailId, a, onClose, onErr }: { emailId: number; a:
 		<Modal wide title={a.filename} onClose={onClose} footer={<><button className="btn" onClick={() => download(`/emails/attachment/${emailId}/${a.idx}?download=1`, a.filename).catch(onErr)}><MdDownload /> Download</button><button className="btn primary" onClick={onClose}>Close</button></>}>
 			{!url ? <Loader /> : /pdf/i.test(a.mimeType) ? <iframe className="att-pdf" title={a.filename} src={url} /> : <img className="att-img" src={url} alt={a.filename} />}
 		</Modal>
+	);
+}
+
+/** What Claude read: the category, how sure it is and why. Uncertain emails are in Needs review until a person checks them. */
+function ClaudeReading({ c, groups, subTags, analyst, onReviewed }: { c: any; groups: any[]; subTags: Record<string, string>; analyst: boolean; onReviewed: () => void }) {
+	const [open, setOpen] = useState(false);
+	const g = c.ai_extract;
+	if (!g) return null;
+	const label = g.category === 'no_reply' ? 'Not for reply' : groups.find((x) => x.key === g.category)?.label || g.category;
+	const pct = Math.round((g.confidence ?? 0) * 100);
+	return (
+		<div className={`claude-reading ${c.needs_review ? 'review' : ''}`}>
+			<div className="row gap-8 wrap small">
+				{c.needs_review ? <b className="review-flag">Needs review</b> : null}
+				<span>Claude: <b>{label}</b>{g.sub_tag ? ` · ${subTags[g.sub_tag] || g.sub_tag}` : ''} · {pct}% sure · {g.language === 'hi' ? 'Hindi' : g.language === 'mixed' ? 'Hindi and English' : 'English'}</span>
+				<button className="btn ghost sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Hide why' : 'Why?'}</button>
+				<span className="grow" />
+				{c.needs_review && analyst && <button className="btn sm" onClick={onReviewed}>Claude is right</button>}
+			</div>
+			{c.needs_review && c.review_reason && <div className="small mt-4">{c.review_reason}{analyst ? ' To correct it, choose the right tab above; Gita Mail keeps the correction as an example for similar emails.' : ''}</div>}
+			{open && <div className="xs muted mt-4">{g.reasoning || 'No reasoning given.'}</div>}
+		</div>
 	);
 }

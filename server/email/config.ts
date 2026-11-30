@@ -13,18 +13,20 @@ import { defaultOrgId } from '../auth';
 import { HttpError } from '../http';
 
 export const GROUPS = [
-	{ key: 'order_issues', label: 'Book order issues', labelHi: 'पुस्तक ऑर्डर संबंधी', subTags: ['not_received', 'damaged_wrong', 'tracking', 'payment_refund', 'cancellation', 'others'] },
+	{ key: 'order_status', label: 'Order status / tracking', labelHi: 'ऑर्डर की स्थिति / ट्रैकिंग', subTags: [] },
+	{ key: 'order_issues', label: 'Book order issues', labelHi: 'पुस्तक ऑर्डर संबंधी', subTags: ['not_received', 'damaged_wrong', 'payment_refund', 'cancellation', 'others'] },
 	{ key: 'kalyan', label: 'Kalyan', labelHi: 'कल्याण', subTags: ['membership_status', 'delivery_status', 'new_request', 'others'] },
 	{ key: 'bulk_order', label: 'New order — bulk', labelHi: 'नया ऑर्डर — थोक', subTags: [] },
-	{ key: 'retail_order', label: 'New order — retail', labelHi: 'नया ऑर्डर — फुटकर', subTags: [] },
-	{ key: 'international', label: 'International orders', labelHi: 'विदेश के ऑर्डर', subTags: [] },
+	{ key: 'retail_order', label: 'New order — retail / price enquiry', labelHi: 'नया ऑर्डर — फुटकर / मूल्य', subTags: ['free_books'] },
+	{ key: 'international', label: 'International', labelHi: 'विदेश', subTags: [] },
+	{ key: 'vendor', label: 'Vendor / business (not a customer)', labelHi: 'विक्रेता / व्यवसाय', subTags: [] },
 	{ key: 'others', label: 'Others', labelHi: 'अन्य', subTags: [] },
 ] as const;
 export type GroupKey = (typeof GROUPS)[number]['key'];
 export const GROUP_KEYS = GROUPS.map((g) => g.key) as GroupKey[];
 
 export const SUBTAG_LABEL: Record<string, string> = {
-	not_received: 'Not received', damaged_wrong: 'Damaged or wrong book', tracking: 'Tracking request', payment_refund: 'Payment / refund', cancellation: 'Cancellation',
+	not_received: 'Not received', damaged_wrong: 'Damaged or wrong book', tracking: 'Tracking request', free_books: 'Free books requested', payment_refund: 'Payment / refund', cancellation: 'Cancellation',
 	membership_status: 'Membership status', delivery_status: 'Delivery status', new_request: 'New Kalyan request', others: 'Others',
 };
 
@@ -57,6 +59,7 @@ export const FACTS: Record<string, { label: string; question: string; kind: 'loo
 };
 
 export const DEFAULT_FACTS: Record<string, string[]> = {
+	'order_status': ['order_number', 'order_date', 'order_status', 'delivery_partner', 'tracking'],
 	'order_issues': ['order_number', 'order_date', 'order_amount', 'order_status', 'delivery_partner', 'tracking'],
 	'order_issues/payment_refund': ['order_number', 'order_date', 'order_amount', 'order_status'],
 	'order_issues/cancellation': ['order_number', 'order_date', 'order_amount', 'order_status'],
@@ -66,6 +69,8 @@ export const DEFAULT_FACTS: Record<string, string[]> = {
 	'kalyan/others': ['kalyan_custno'],
 	'kalyan': ['kalyan_custno'],
 	'retail_order': ['books', 'availability', 'price', 'postage', 'bank', 'buy_links'],
+	'retail_order/free_books': ['books', 'availability', 'price', 'buy_links'],
+	'vendor': [],
 	'bulk_order': ['books', 'availability', 'price', 'discount', 'postage', 'bank'],
 	'international': ['books', 'availability', 'price', 'intl_shipping', 'bank'],
 	'others': [],
@@ -75,6 +80,7 @@ export type Level = 'critical' | 'high' | 'medium' | 'low';
 export const LEVELS: Level[] = ['critical', 'high', 'medium', 'low'];
 export const LEVEL_LABEL: Record<Level, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low' };
 export const DEFAULT_BASE_LEVEL: Record<string, Level> = {
+	order_status: 'medium', vendor: 'low',
 	'order_issues/not_received': 'high', 'order_issues/damaged_wrong': 'critical', 'order_issues/payment_refund': 'high', 'order_issues/tracking': 'medium',
 	'order_issues/cancellation': 'medium', 'order_issues/others': 'medium', 'order_issues': 'medium',
 	'kalyan/delivery_status': 'high', 'kalyan/membership_status': 'medium', 'kalyan/new_request': 'medium', 'kalyan/others': 'low', 'kalyan': 'medium',
@@ -95,7 +101,7 @@ export interface EmailConfig {
 
 /** Default primary group for each of the 22 reasons for contacting (editable). */
 export const DEFAULT_REASON_GROUP: Record<string, GroupKey> = {
-	kalyan: 'kalyan', book_order: 'retail_order', order_tracking: 'order_issues', availability_price: 'retail_order', international: 'international', bulk_order: 'bulk_order',
+	kalyan: 'kalyan', book_order: 'retail_order', order_tracking: 'order_status', availability_price: 'retail_order', international: 'international', bulk_order: 'bulk_order',
 	dealer: 'bulk_order', suggestion_content: 'others', suggestion_printing: 'others', seva: 'others', complaint: 'order_issues', payment_refund: 'order_issues',
 	translation: 'others', permission: 'others', scripture_question: 'others', branch_address: 'others', ebook_website: 'others', book_fair_event: 'others',
 	donation: 'others', visit_stay: 'others', job: 'others', other: 'others',
@@ -108,7 +114,7 @@ export const KALYAN_MASTER_FIELDS = ['CustNo', 'BookID', 'SubPeriod', 'Custtype'
 export const DEFAULT_CONFIG: EmailConfig = {
 	syncDays: 90,
 	syncEveryMinutes: 5,
-	slaWorkingDays: { order_issues: 2, kalyan: 2, bulk_order: 2, retail_order: 2, international: 2, others: 2 },
+	slaWorkingDays: { order_status: 2, order_issues: 2, kalyan: 2, bulk_order: 2, retail_order: 2, international: 2, vendor: 5, others: 2 },
 	baseLevel: DEFAULT_BASE_LEVEL,
 	facts: DEFAULT_FACTS,
 	reasonGroup: DEFAULT_REASON_GROUP,

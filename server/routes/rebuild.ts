@@ -57,13 +57,16 @@ function emailWhere(orgId: number, qs: URLSearchParams) {
 	const where = ['c.org_id=$1', 'c.primary_group is not null', readySql('c')];
 	const tab = qs.get('tab') || 'all';
 	if (tab === 'not_for_reply') where.push('c.not_for_reply');
+	else if (tab === 'needs_review') where.push('c.needs_review');
+	// vendors are not for reply but have their own tab
+	else if (tab === 'vendor') where.push(`c.primary_group = 'vendor'`);
 	else {
 		where.push('not c.not_for_reply');
 		if ((GROUPS as readonly any[]).some((g) => g.key === tab)) where.push(`c.primary_group = ${p(tab)}`);
 	}
 	const list = (k: string) => (qs.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
 	if (list('status').length) where.push(`c.reply_status = any(${p(list('status'))}::text[])`);
-	else if (qs.get('showSent') !== '1' && tab !== 'not_for_reply') where.push(`c.reply_status <> 'sent'`);
+	else if (qs.get('showSent') !== '1' && tab !== 'not_for_reply' && tab !== 'vendor') where.push(`c.reply_status <> 'sent'`);
 	if (list('criticality').length) where.push(`c.criticality = any(${p(list('criticality'))}::text[])`);
 	if (list('subtag').length) where.push(`c.sub_tags && ${p(list('subtag'))}::text[]`);
 	if (list('reason').length) where.push(`c.purposes && ${p(list('reason'))}::text[]`);
@@ -99,6 +102,7 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const offset = Math.max(0, Number(qs.get('offset')) || 0);
 		const rows = await q<any>(
 			`select c.id, c.subject, c.primary_group, c.sub_tags, c.purposes, c.criticality, c.completeness, c.reply_status, c.not_for_reply, c.last_inbound_at, c.last_message_at,
+			        c.needs_review, c.review_reason, c.ai_extract->>'category' as ai_category, (c.ai_extract->>'confidence')::float as ai_confidence,
 			        jsonb_array_length(c.open_questions) as questions, c.reader_language, c.summary, c.message_count,
 			        li.from_name, li.from_address, li.snippet, li.has_attachments, mb.addresses as mailboxes, d.id as draft_id, d.status as draft_status, d.send_at
 			   from conversations c
@@ -120,7 +124,8 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const openQ = (await one<any>(`select count(distinct x->>'key')::int as n from conversations c, jsonb_array_elements(c.open_questions) x where c.org_id=$1 and not c.not_for_reply and c.reply_status in ('pending','ready') and ${readySql('c')}`, [orgId]))!.n;
 		const bulk = (await one<any>(`select count(*)::int n from bulk_requests b join conversations c on c.id=b.conversation_id where b.org_id=$1 and b.stage not in ('closed') and ${readySql('c')}`, [orgId]))!.n;
 		const views = await q<any>('select id, name, query from saved_views where user_id=$1 order by name', [ctx.user!.id]);
-		return { groups: GROUPS, subTags: SUBTAG_LABEL, levels: LEVELS.map((l) => ({ key: l, label: LEVEL_LABEL[l] })), counts, mailboxes, syncDays: cfg.syncDays, openQuestions: openQ, bulkOpen: bulk, views, stages: STAGES, undoSeconds: UNDO_SECONDS };
+		const review = (await one<any>(`select count(*)::int n from conversations c where c.org_id=$1 and c.needs_review and c.primary_group is not null and ${readySql('c')}`, [orgId]))!.n;
+		return { groups: GROUPS, subTags: SUBTAG_LABEL, levels: LEVELS.map((l) => ({ key: l, label: LEVEL_LABEL[l] })), counts, mailboxes, syncDays: cfg.syncDays, openQuestions: openQ, bulkOpen: bulk, needsReview: review, views, stages: STAGES, undoSeconds: UNDO_SECONDS };
 	});
 
 	r.get('/api/emails/:id', async (ctx) => {
@@ -170,7 +175,22 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		}
 		if (b.not_for_reply !== undefined) sets.push(`not_for_reply=${p(!!b.not_for_reply)}`, 'not_for_reply_locked=true');
 		if (b.unlockGroup) sets.push('group_locked=false');
+		if (b.reviewed) sets.push('needs_review=false', 'review_reason=null');
 		if (!sets.length) throw new HttpError(400, 'Nothing to change');
+		// a change of tab is a correction of Claude: kept as an example for future emails, and the email leaves Needs review
+		if (b.primary_group !== undefined) {
+			const cur = await one<any>(`select c.primary_group, c.sub_tags, c.subject, c.ai_extract, (select coalesce(e.body_clean, e.body_text) from emails e where e.conversation_id=c.id and e.direction='inbound' order by e.sent_at desc limit 1) as body
+			   from conversations c where c.id=$1 and c.org_id=$2`, [id, ctx.user!.orgId]);
+			if (!cur) throw new HttpError(404, 'Email not found');
+			sets.push('needs_review=false', 'review_reason=null');
+			const allowed = GROUPS.find((g) => g.key === b.primary_group)!.subTags as readonly string[];
+			const tags: string[] = (Array.isArray(b.sub_tags) ? b.sub_tags : []).filter((t: string) => allowed.includes(t));
+			const changed = cur.primary_group !== b.primary_group || String(cur.sub_tags?.[0] || '') !== String(tags[0] || '');
+			if (cur.ai_extract && changed) {
+				await q(`insert into classification_corrections (org_id, conversation_id, subject, snippet, from_category, to_category, to_sub_tag, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+					[ctx.user!.orgId, id, cur.subject, String(cur.body || '').replace(/\s+/g, ' ').slice(0, 400), cur.primary_group, b.primary_group, tags[0] || null, b.note ? String(b.note).slice(0, 300) : null, ctx.user!.email]);
+			}
+		}
 		await q(`update conversations set ${sets.join(', ')}, needs_enrich=true where id=$1 and org_id=$2`, params);
 		await audit(ctx, 'email.tagged', 'conversation', id, b);
 		await enrichConversation(id);
@@ -237,7 +257,7 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const d = await getDraftForConversation(id, ctx.user!.orgId);
 		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
 		const { askLLM, aiPaused, aiProvider } = await import('../ai/llm');
-		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Rewriting needs AI: choose Claude or Gemini and add its key in Settings → AI. Without it, edit the text directly.');
+		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Rewriting needs Claude: add its key in Settings → AI. Without it, edit the text directly.');
 		if (await aiPaused()) throw new HttpError(503, 'The AI is paused (quota). Try again later or edit the text directly.');
 		const last = await one<any>(`select from_name, body_clean, body_text from emails where conversation_id=$1 and direction='inbound' order by sent_at desc limit 1`, [id]);
 		const before = stripOk(d.body);

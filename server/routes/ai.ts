@@ -4,7 +4,7 @@ import { one } from '../db';
 import { audit } from '../audit';
 import { requireRole } from '../auth';
 import { getOrg } from '../settings';
-import { aiConfig, describeAiConfig, loadAiConfig, saveAiConfig, testAi, MODELS } from '../ai/config';
+import { aiConfig, describeAiConfig, loadAiConfig, saveAiConfig, testAi, DEFAULT_ANALYSIS_MODEL } from '../ai/config';
 import { aiModel, aiProvider, clearAiPause, rulesRequested } from '../ai/llm';
 import { stripOk } from '../drafts';
 import { analysisCoverage, queueRulesForAi } from '../analyze';
@@ -14,21 +14,21 @@ export function registerAi(r: Router, deps: { kickWorker: () => Promise<unknown>
 	r.get('/api/settings/ai', async (ctx) => {
 		requireRole(ctx.user, 'admin');
 		const c = await loadAiConfig(true);
-		return { ...describeAiConfig(c), effective: { provider: aiProvider(), model: aiModel(), rules: rulesRequested() } };
+		return { ...describeAiConfig(c), effective: { provider: aiProvider(), model: aiModel(), draftModel: aiModel('draft'), rules: rulesRequested() } };
 	});
 	r.put('/api/settings/ai', async (ctx) => {
 		requireRole(ctx.user, 'admin');
 		const b = ctx.body || {};
 		let c;
 		try {
-			c = await saveAiConfig({ provider: b.provider, anthropicModel: b.anthropicModel, geminiModel: b.geminiModel, anthropicKey: b.anthropicKey, geminiKey: b.geminiKey, analyseAll: b.analyseAll }, ctx.user!.email);
+			c = await saveAiConfig({ provider: b.provider, anthropicModel: b.anthropicModel, draftModel: b.draftModel, anthropicKey: b.anthropicKey, analyseAll: b.analyseAll }, ctx.user!.email);
 		} catch (e: any) { throw new HttpError(400, e.message); }
 		await clearAiPause();
 		// with an AI now available, the threads the rules engine analysed are analysed again straight away
 		if (aiProvider() !== 'heuristic') { await queueRulesForAi(ctx.user!.orgId); deps.kickWorker().catch(() => {}); }
 		// the keys themselves are never written to the audit log
-		await audit(ctx, 'settings.ai', null, null, { provider: c.provider, anthropicModel: c.anthropicModel, geminiModel: c.geminiModel, anthropicKey: b.anthropicKey === null ? 'removed' : b.anthropicKey ? 'changed' : undefined, geminiKey: b.geminiKey === null ? 'removed' : b.geminiKey ? 'changed' : undefined });
-		return { ...describeAiConfig(c), effective: { provider: aiProvider(), model: aiModel(), rules: rulesRequested() } };
+		await audit(ctx, 'settings.ai', null, null, { provider: c.provider, anthropicModel: c.anthropicModel, draftModel: c.draftModel, anthropicKey: b.anthropicKey === null ? 'removed' : b.anthropicKey ? 'changed' : undefined });
+		return { ...describeAiConfig(c), effective: { provider: aiProvider(), model: aiModel(), draftModel: aiModel('draft'), rules: rulesRequested() } };
 	});
 	r.get('/api/settings/ai/coverage', async (ctx) => {
 		requireRole(ctx.user, 'analyst');
@@ -36,7 +36,7 @@ export function registerAi(r: Router, deps: { kickWorker: () => Promise<unknown>
 	});
 	r.post('/api/settings/ai/reanalyse', async (ctx) => {
 		requireRole(ctx.user, 'admin');
-		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Choose Claude or Gemini and save its key first');
+		if (aiProvider() === 'heuristic') throw new HttpError(400, 'Choose Claude and save its key first');
 		const n = await queueRulesForAi(ctx.user!.orgId);
 		await clearAiPause();
 		await audit(ctx, 'analysis.reanalyse_with_ai', null, null, { threads: n });
@@ -46,12 +46,10 @@ export function registerAi(r: Router, deps: { kickWorker: () => Promise<unknown>
 	r.post('/api/settings/ai/test', async (ctx) => {
 		requireRole(ctx.user, 'admin');
 		const b = ctx.body || {};
-		const provider = b.provider === 'anthropic' ? 'anthropic' : b.provider === 'gemini' ? 'gemini' : null;
-		if (!provider) throw new HttpError(400, 'Choose Claude or Gemini to test');
 		const c = aiConfig();
-		const model = String(b.model || (provider === 'anthropic' ? c.anthropicModel || process.env.ANTHROPIC_MODEL || MODELS.anthropic[0].id : c.geminiModel || process.env.GEMINI_MODEL || MODELS.gemini[0].id)).trim();
-		const key = String(b.key || '').trim() || (provider === 'anthropic' ? c.anthropicKey || process.env.ANTHROPIC_API_KEY || '' : c.geminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '');
-		return testAi(provider, model, key);
+		const model = String(b.model || c.anthropicModel || process.env.ANTHROPIC_MODEL || DEFAULT_ANALYSIS_MODEL).trim();
+		const key = String(b.key || '').trim() || c.anthropicKey || process.env.ANTHROPIC_API_KEY || '';
+		return testAi(model, key);
 	});
 
 	// signature previews

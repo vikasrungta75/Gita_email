@@ -23,6 +23,7 @@ import { normCode } from '../master/books';
 import { getMaster, quoteTotals, bankText, postageFor } from '../master/values';
 import { SIZE_HI } from '../master/suchi';
 import { kalyanYearOf } from '../kalyan/year';
+import { groupFor, type GitaAnalysis } from '../ai/gita';
 import { emailConfig, factsFor, baseLevelFor, workingDaysSince, FACTS, LEVELS, type EmailConfig, type GroupKey, type Level } from './config';
 
 // ── text helpers ────────────────────────────────────────────────────────────
@@ -79,6 +80,16 @@ export function greetingName(name: string): string {
 // ── classification ─────────────────────────────────────────────────────────
 const NOT_FOR_REPLY_GROUPS = new Set(['notifications', 'internal', 'vendor_partner']);
 
+/**
+ * The tab for an email. With Claude, its category is used as it is (see server/ai/gita.ts); the rules below are
+ * only for the rules engine, when it is chosen in Settings → AI.
+ */
+export function placeEmail(conv: any, text: string, cfg: EmailConfig, abroad: boolean): { group: GroupKey; subTags: string[]; notForReply: boolean | null } {
+	const g: GitaAnalysis | null = conv.ai_extract && conv.ai_extract.category ? conv.ai_extract : null;
+	if (g) { const r = groupFor(g); return { group: r.group as GroupKey, subTags: r.subTags, notForReply: r.notForReply }; }
+	return { ...classify(conv, text, cfg, abroad), notForReply: null };
+}
+
 export function classify(conv: any, text: string, cfg: EmailConfig, abroad: boolean): { group: GroupKey; subTags: string[] } {
 	const bc = conv.business_category || '';
 	const sub = conv.subcategory || '';
@@ -94,7 +105,7 @@ export function classify(conv: any, text: string, cfg: EmailConfig, abroad: bool
 	if (abroad || purposes.includes('international') || sub === 'international') return { group: 'international', subTags: [] };
 	if (bc === 'kalyan' || purposes.includes('kalyan')) return { group: 'kalyan', subTags: kalyanSub() };
 	if (bc === 'sales_proposal' || purposes.includes('bulk_order') || purposes.includes('dealer')) return { group: 'bulk_order', subTags: [] };
-	const issue = (tag: string) => ({ group: 'order_issues' as GroupKey, subTags: [tag] });
+	const issue = (tag: string) => (tag === 'tracking' ? { group: 'order_status' as GroupKey, subTags: [] } : { group: 'order_issues' as GroupKey, subTags: [tag] });
 	if (bc === 'book_orders') {
 		if (sub === 'order_status') return issue(has(/not (yet )?(received|arrived|delivered)|नहीं मिल|नही मिल/) ? 'not_received' : 'tracking');
 		if (sub === 'payment_issue') return issue('payment_refund');
@@ -160,7 +171,8 @@ interface Ctx {
 }
 
 async function findOrder(c: Ctx) {
-	const ids = c.answers.order ? [c.answers.order.trim().toUpperCase()] : orderIdsIn(c.text);
+	const fromAi = ((c.conv.ai_extract?.order_numbers || []) as string[]).map((x) => x.trim().toUpperCase().replace(/[\s-]/g, '_')).filter((x) => /\d{4,}/.test(x));
+	const ids = c.answers.order ? [c.answers.order.trim().toUpperCase()] : [...new Set([...orderIdsIn(c.text), ...fromAi])];
 	for (const id of ids) {
 		const variants = [id, id.replace(/^GPHO_?/, 'GPHO_'), id.replace(/^GPHO_?/, 'GPHO')];
 		const o = await one<any>(`select * from orders where org_id=$1 and (order_key = any($2::text[]) or mongo_id=$3) order by updated_at desc limit 1`, [c.orgId, variants, id.toLowerCase()]);
@@ -175,7 +187,8 @@ async function findOrder(c: Ctx) {
 }
 
 async function findKalyan(c: Ctx) {
-	const asked = c.answers.custno ? [c.answers.custno.trim().replace(/^[A-Z]+-/i, '')] : custnosIn(c.text);
+	const fromAi = ((c.conv.ai_extract?.kalyan_numbers || []) as string[]).map((x) => x.trim().replace(/^[A-Z]+-/i, '')).filter((x) => /^\d{1,7}$/.test(x));
+	const asked = c.answers.custno ? [c.answers.custno.trim().replace(/^[A-Z]+-/i, '')] : [...new Set([...custnosIn(c.text), ...fromAi])];
 	let custno: string | null = null;
 	for (const n of asked) {
 		const hit = await one<any>(
@@ -282,11 +295,11 @@ export async function buildReply(c: Ctx): Promise<Built> {
 		return put('bank', bankText(b, H, international), 'Bank details (master data)');
 	};
 
-	// ── Book order issues ──
-	if (c.group === 'order_issues') {
+	// ── Order status / tracking, and book order issues ──
+	if (c.group === 'order_issues' || c.group === 'order_status') {
 		const found = await findOrder(c);
 		const o = found?.order;
-		const tag = c.subTags[0] || 'others';
+		const tag = c.group === 'order_status' ? 'tracking' : c.subTags[0] || 'others';
 		parts.push(L(
 			{ not_received: 'We are sorry that your books have not reached you yet. Here are the details of your order:', damaged_wrong: 'We are very sorry that the books did not reach you in proper condition. Here are the details of your order:', tracking: 'Thank you for your email. Here are the details of your order:', payment_refund: 'Thank you for writing to us about the payment. Here are the details of your order:', cancellation: 'Thank you for your email about cancelling your order. Here are the details:' }[tag] || 'Thank you for your email. Here are the details of your order:',
 			{ not_received: 'खेद है कि आपकी पुस्तकें अभी तक आपको नहीं मिली हैं। आपके ऑर्डर का विवरण इस प्रकार है:', damaged_wrong: 'हमें खेद है कि पुस्तकें आपको ठीक स्थिति में नहीं मिलीं। आपके ऑर्डर का विवरण इस प्रकार है:', tracking: 'आपके पत्र के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:', payment_refund: 'भुगतान के विषय में लिखने के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:', cancellation: 'ऑर्डर निरस्त करने के विषय में आपके पत्र के लिए धन्यवाद। विवरण इस प्रकार है:' }[tag] || 'आपके पत्र के लिए धन्यवाद। आपके ऑर्डर का विवरण इस प्रकार है:',
@@ -441,7 +454,7 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 	const text = inbound.map((e) => `${e.subject}\n${e.body_clean || e.body_text || ''}`).reverse().join('\n\n').slice(0, 20000);
 	const answers: Record<string, string> = conv.answers || {};
 	// not for reply: internal, automated and supplier mail (staff can move it back)
-	const nfr = conv.not_for_reply_locked ? conv.not_for_reply : !lastIn || !!conv.is_internal || !!conv.is_automated || NOT_FOR_REPLY_GROUPS.has(conv.business_category || '');
+
 	const place: Place = { text };
 	if (answers.location) Object.assign(place, PIN_RE.test(answers.location) ? { pin: answers.location.match(PIN_RE)![1] } : { city: answers.location });
 	else {
@@ -451,9 +464,13 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 		if (named) place.city = BY_KEY.get(named)?.city || named;
 	}
 	const abroad = isAbroad(place) || /\b(usa|u\.s\.a|united states|uk|united kingdom|canada|australia|nepal|singapore|dubai|uae|germany|new zealand|south africa|mauritius|fiji)\b/i.test(text.slice(0, 4000)) && !/india/i.test(text.slice(0, 300));
-	const auto = conv.group_locked ? { group: conv.primary_group as GroupKey, subTags: conv.sub_tags || [] } : classify(conv, text, cfg, abroad);
+	const placed = placeEmail(conv, text, cfg, abroad);
+	const auto = conv.group_locked ? { group: conv.primary_group as GroupKey, subTags: conv.sub_tags || [] } : placed;
+	// not for reply: internal, automated and supplier mail, and vendors (staff can move it back)
+	const nfr = conv.not_for_reply_locked ? conv.not_for_reply
+		: !lastIn || !!conv.is_internal || !!conv.is_automated || (conv.group_locked ? auto.group === 'vendor' : placed.notForReply ?? NOT_FOR_REPLY_GROUPS.has(conv.business_category || ''));
 	const standing = new Map((await q<any>('select question_key, answer from standing_answers where org_id=$1', [conv.org_id])).map((r) => [r.question_key, r.answer]));
-	const c: Ctx = { orgId: conv.org_id, conv, cfg, group: auto.group, subTags: auto.subTags, text, hindi: isHindi(lastIn?.body_clean || lastIn?.body_text || ''), sender: { address: lastIn?.from_address || '', name: lastIn?.from_name || '' }, answers, standing, place };
+	const c: Ctx = { orgId: conv.org_id, conv, cfg, group: auto.group, subTags: auto.subTags, text, hindi: conv.ai_extract?.language === 'hi' || (conv.ai_extract?.language !== 'en' && isHindi(lastIn?.body_clean || lastIn?.body_text || '')), sender: { address: lastIn?.from_address || '', name: lastIn?.from_name || '' }, answers, standing, place };
 	// a lookup the reader's text did not give, but staff typed, comes from answers (order, custno, books, location)
 	let built: Built = { facts: [], questions: [], body: null };
 	if (!nfr) {
@@ -488,6 +505,8 @@ export async function enrichConversation(conversationId: number): Promise<void> 
 	} else if (c.group === 'bulk_order') {
 		await q(`insert into bulk_requests (org_id, conversation_id) values ($1,$2) on conflict (conversation_id) do nothing`, [conv.org_id, conversationId]);
 	}
+	// no longer a bulk order (Claude read it again, or a person moved it): leave the Bulk orders tab unless work was done on it
+	if (c.group !== 'bulk_order') await q(`delete from bulk_requests where conversation_id=$1 and stage='received' and quote_no is null and coalesce(notes,'')=''`, [conversationId]);
 }
 
 /** Background: enrich every email marked as needing it (new mail, new uploads, new answers). */
