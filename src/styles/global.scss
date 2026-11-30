@@ -2657,3 +2657,8 @@ input[type='range'] { accent-color: #2563EB; }
 .price-table td.num, .price-table th.num { white-space: nowrap; }
 .price-table td:last-child { width: 36px; }
 .price-editor select.input { min-width: 170px; }
+.attach-menu { position: relative; }
+.attach-pop { position: absolute; z-index: 30; top: 100%; left: 0; min-width: 260px; margin-top: 4px; background: #fff; border: 1px solid var(--border, #E5E7EB); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.12); padding: 4px 0; }
+.attach-opt { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; &:hover { background: var(--hover, #F3F4F6); } &.disabled { opacity: .55; cursor: default; } }
+.doc-chip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border, #E5E7EB); border-radius: 14px; padding: 1px 2px 1px 8px; font-size: 12px; background: #F8FAFC; }
+.suggest-doc { border: 1px dashed var(--border, #CBD5E1); }

@@ -25,6 +25,7 @@ import { STAGES, STAGE_KEYS } from '../email/quote';
 import { conversationTable, searchBooks } from '../email/prices';
 import { normCode } from '../master/books';
 import { composeDraft } from '../email/compose';
+import { chooseDocuments, deleteDocument, listDocuments, saveDocument, suggestedDocuments } from '../email/documents';
 import { allMaster, saveMaster, bankQr, saveBankQr, MASTER_KEYS, type MasterKey } from '../master/values';
 import { readSuchi, previewSuchi, applySuchi, SUCHI_COLUMNS, suchiRows, type SuchiEntry } from '../master/suchi';
 import { confirmBatch, cancelBatch } from '../uploads/batches';
@@ -156,7 +157,8 @@ export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: numb
 		const draft = await getDraftForConversation(id, ctx.user!.orgId);
 		const bulk = await one<any>('select id, stage, items, totals, value, quote_no, quote_at, notes, updated_at from bulk_requests where conversation_id=$1', [id]);
 		const prices = (await conversationTable(id))?.table || null;
-		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, prices, facts: FACTS, ready: true };
+		const suggestedDocs = await suggestedDocuments(ctx.user!.orgId, c.ai_extract?.suggested_documents || []);
+		return { conversation: c, emails, mailboxes: mailboxes.map((m) => m.address), draft, bulk, prices, suggestedDocs, facts: FACTS, ready: true };
 	});
 
 	/** Staff edit the group, sub-tags, criticality or "not for reply"; their choice is kept. */
@@ -445,6 +447,47 @@ Rules:
 		await audit(ctx, 'bulk.updated', 'bulk_request', Number(ctx.params.id), b);
 		return { success: true };
 	});
+	// ── Standard documents (Settings → Documents) and the documents attached to a reply ──
+	r.get('/api/documents', async (ctx) => listDocuments(ctx.user!.orgId));
+	r.post('/api/documents', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const b = ctx.body || {};
+		const id = await saveDocument(ctx.user!.orgId, ctx.user!.email, null, { name: b.name, description: b.description, fileName: b.fileName, type: b.type, bytes: fileBytes(b) });
+		await audit(ctx, 'document.added', 'document', id, { name: b.name, fileName: b.fileName });
+		return { id };
+	});
+	r.put('/api/documents/:id', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		const b = ctx.body || {};
+		const id = await saveDocument(ctx.user!.orgId, ctx.user!.email, Number(ctx.params.id), { name: b.name, description: b.description, active: b.active, fileName: b.fileName, type: b.type, bytes: b.data ? fileBytes(b) : null });
+		await audit(ctx, b.data ? 'document.replaced' : 'document.updated', 'document', id, { name: b.name, fileName: b.fileName });
+		return { id };
+	});
+	r.del('/api/documents/:id', async (ctx) => {
+		requireRole(ctx.user, 'manager');
+		await deleteDocument(ctx.user!.orgId, Number(ctx.params.id));
+		await audit(ctx, 'document.deleted', 'document', Number(ctx.params.id));
+		return { success: true };
+	});
+	r.get('/api/documents/:id/file', async (ctx) => {
+		const d = await one<any>('select filename, mime, data from documents where id=$1 and org_id=$2 and data is not null', [Number(ctx.params.id), ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'No file for this document');
+		const ascii = String(d.filename || 'document.pdf').replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+		return new Response(d.data, { headers: { 'content-type': 'application/pdf', 'content-disposition': `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(d.filename || 'document.pdf')}`, 'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' } });
+	});
+	r.put('/api/emails/:id/attachments', async (ctx) => {
+		requireRole(ctx.user, 'analyst');
+		const id = Number(ctx.params.id);
+		const d = await one<any>('select d.id, d.status, d.attachments from reply_drafts d join conversations c on c.id=d.conversation_id where d.conversation_id=$1 and c.org_id=$2', [id, ctx.user!.orgId]);
+		if (!d) throw new HttpError(404, 'There is no reply draft for this email');
+		if (d.status === 'sent' || d.status === 'queued') throw new HttpError(400, 'This reply has already been sent or is being sent');
+		const docs = await chooseDocuments(ctx.user!.orgId, Array.isArray(ctx.body?.documentIds) ? ctx.body.documentIds : []);
+		const others = ((d.attachments || []) as any[]).filter((a) => a?.kind !== 'document');
+		await q('update reply_drafts set attachments=$2, updated_at=now(), updated_by=$3 where id=$1', [d.id, JSON.stringify([...others, ...docs]), ctx.user!.id]);
+		await audit(ctx, 'reply.attachments', 'conversation', id, { documents: docs.map((x) => x.name) });
+		return { attachments: docs };
+	});
+
 	// ── The price table in a reply: edit books and quantities; prices always come from the book list ──
 	r.get('/api/books/search', async (ctx) => searchBooks(ctx.user!.orgId, String(ctx.query.get('q') || '').slice(0, 80)));
 	r.put('/api/emails/:id/price-items', async (ctx) => {

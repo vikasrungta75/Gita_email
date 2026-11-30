@@ -12,6 +12,7 @@ import { getOrg } from './settings';
 import { gmailSendReply, gmailSendEnabled } from './connectors/gmail';
 import { footerForConversation } from './branding';
 import { outgoingFor } from './email/signature';
+import { documentFiles } from './email/documents';
 import type { MailboxRow } from './connectors/types';
 
 export const PLACEHOLDER = /\[\[\s*provide\s*:(.*?)\]\](?!\])/gis;
@@ -170,9 +171,8 @@ export async function sendDraft(ctx: any, user: SessionUser, id: number, edits: 
 	// the signature block: the Gita Press logo beside the signature, with the address of the reader's branch (or the head office)
 	const out = await outgoingFor(user.orgId, d.conversation_id, body);
 	const attachments: { contentType: string; base64: string; filename: string }[] = [];
-	for (const a of (d.attachments || []) as any[]) {
-		void a; // standard documents are added in Stage 4
-	}
+	// standard documents chosen for this reply (Settings → Documents)
+	attachments.push(...await documentFiles(user.orgId, d.attachments || []));
 	try {
 		const res = await gmailSendReply(mb, {
 			from: mb.address,

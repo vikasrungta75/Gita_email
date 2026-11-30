@@ -13,6 +13,7 @@ import Users from './Users';
 import Processing from './Processing';
 import Audit from './Audit';
 import AiSettings from './AiSettings';
+import Documents from './Documents';
 import { COLORS, ago } from '../../lib/format';
 
 const Status = ({ ok, label, detail }: { ok: boolean; label: string; detail?: string }) => (
@@ -71,6 +72,7 @@ type Role = 'viewer' | 'analyst' | 'manager' | 'admin';
 const TABS: { v: string; l: string; min: Role }[] = [
 	{ v: 'general', l: 'General', min: 'manager' },
 	{ v: 'replies', l: 'Reply drafts and signature', min: 'manager' },
+	{ v: 'documents', l: 'Documents', min: 'analyst' },
 	{ v: 'ai', l: 'AI', min: 'admin' },
 	{ v: 'emails', l: 'Emails', min: 'analyst' },
 	{ v: 'questions', l: 'Pending questions', min: 'analyst' },
@@ -109,6 +111,7 @@ export default function Settings() {
 			<div className="settings-tab">
 				{tab === 'general' && <OrgSettings part="general" />}
 				{tab === 'replies' && <OrgSettings part="replies" />}
+				{tab === 'documents' && <Documents />}
 				{tab === 'ai' && <AiSettings />}
 				{tab === 'emails' && <EmailRules />}
 				{tab === 'questions' && <PendingQuestions />}

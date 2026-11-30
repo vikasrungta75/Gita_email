@@ -801,6 +801,59 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	}
 }
 
+// ── acceptance 9: standard documents attached to a reply go out with it; instructions stay in their box ──
+{
+	const docs = await call('GET', '/api/documents');
+	assert.deepEqual(docs.data.slice(0, 4).map((d: any) => d.name), ['Payment information', 'Branch details', 'Discount structure', 'Book list with prices'], 'the four standard documents');
+	const pay = docs.data.find((d: any) => d.key === 'payment');
+	assert.equal(pay.has_file, false);
+	const pdfB64 = Buffer.from('%PDF-1.4\n% payment details\n').toString('base64');
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'notes.txt', data: Buffer.from('hello').toString('base64') })).status, 400, 'only PDFs');
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { fileName: 'Gita Press payment.pdf', type: 'application/pdf', data: pdfB64 })).status, 200);
+	assert.equal((await call('PUT', `/api/documents/${pay.id}`, { name: 'Payment information (bank and UPI)' })).status, 200, 'rename');
+	const extra = await call('POST', '/api/documents', { name: 'Kalyan subscription form', fileName: 'kalyan-form.pdf', data: pdfB64 });
+	assert.equal(extra.status, 200);
+	const conv = (await one<any>(`select d.conversation_id from reply_drafts d join conversations c on c.id=d.conversation_id where d.org_id=$1 and d.status='draft' and d.body not like '%[[provide:%' and cardinality(d.to_addresses) > 0 order by d.id limit 1`, [orgId])).conversation_id;
+	const branchDoc = docs.data.find((d: any) => d.key === 'branches');
+	assert.equal((await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [branchDoc.id] })).status, 400, 'a document without a PDF cannot be attached');
+	const att = await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id, extra.data.id] });
+	assert.equal(att.status, 200); assert.deepEqual(att.data.attachments.map((a: any) => a.name), ['Payment information (bank and UPI)', 'Kalyan subscription form']);
+	const shown = await call('GET', `/api/emails/${conv}`);
+	assert.equal(shown.data.draft.attachments.length, 2, 'shown as chips on the draft');
+	// remove one, as the ✕ on its chip does
+	await call('PUT', `/api/emails/${conv}/attachments`, { documentIds: [pay.id] });
+	// sending: the PDF goes with the email (Gmail stands in here)
+	const gmb = await one<any>(`insert into mailboxes (org_id, provider, address, credentials_enc) values ($1,'gmail','send-test@gitapress.org',$2)
+		on conflict (org_id, provider, lower(address)) do update set credentials_enc=excluded.credentials_enc returning id`, [orgId, encrypt(JSON.stringify({ refresh_token: 'test-refresh' }))]);
+	await q('update reply_drafts set send_mailbox_id=$2, status=\'draft\' where conversation_id=$1', [conv, gmb.id]);
+	const realFetch = globalThis.fetch;
+	let raw = '';
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		const u = String(url);
+		if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+		if (u.endsWith('/messages/send')) { raw = Buffer.from(JSON.parse(init.body).raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(); return new Response(JSON.stringify({ id: 'sent-1', threadId: 't' }), { status: 200 }); }
+		return realFetch(url, init);
+	};
+	try {
+		const { sendDraft } = await import('../server/drafts');
+		const d = await draftOf(conv);
+		const res = await sendDraft({ user }, user, d.id, {});
+		assert.equal(res.success, true);
+		assert.match(raw, /filename="?Gita Press payment\.pdf/, 'the chosen document is attached');
+		assert.ok(raw.includes(pdfB64.slice(0, 20)), 'with its content');
+		assert.ok(!/kalyan-form\.pdf/.test(raw), 'a removed document is not');
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		await q('delete from mailboxes where id=$1', [gmb.id]).catch(() => {});
+	}
+	// deleting a document takes it off drafts; a standard one keeps its entry
+	await call('DELETE', `/api/documents/${extra.data.id}`);
+	assert.equal((await call('GET', '/api/documents')).data.some((d: any) => d.id === extra.data.id), false);
+	await call('DELETE', `/api/documents/${pay.id}`);
+	const payAfter = (await call('GET', '/api/documents')).data.find((d: any) => d.key === 'payment');
+	assert.equal(payAfter.has_file, false); assert.equal(payAfter.name, 'Payment information (bank and UPI)');
+}
+
 // ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
 {
 	const clean = sanitizeEmailHtml('<p onclick="x()">नमस्ते</p><script>alert(1)</script><iframe src="https://evil"></iframe><a href="javascript:alert(1)">x</a><img src="https://track.example/p.gif" width="1" height="1"><img src="https://cdn.example/logo.png"><table><tr><td>Sundarkand</td><td>100</td></tr></table>');

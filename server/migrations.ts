@@ -1186,4 +1186,18 @@ alter table reply_drafts add column if not exists composed_at timestamptz;
 alter table reply_drafts add column if not exists instructions text;
 create index if not exists reply_drafts_needs_compose on reply_drafts (org_id) where needs_compose;
 ` },
+{ id: '022_documents', sql: String.raw`
+-- standard documents staff can attach to a reply (Settings → Documents): payment information, branch details …
+create table if not exists documents (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  key text,
+  name text not null,
+  description text,
+  filename text, mime text, size int, data bytea,
+  active boolean not null default true,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(), updated_by text
+);
+create unique index if not exists documents_org_key on documents (org_id, key) where key is not null;
+` },
 ];

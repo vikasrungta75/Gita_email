@@ -207,6 +207,7 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 								</div>
 							) : draft.status !== 'sent' && analyst && edit === null && (
 								<>
+								<AttachDocs emailId={id} chosen={(draft.attachments || []).filter((a: any) => a.kind === 'document')} suggested={data.suggestedDocs || []} onDone={refresh} />
 								<div className="field mt-12 instructions">
 									<label htmlFor={`instr-${id}`}>Additional instructions or content for the reply</label>
 									<textarea id={`instr-${id}`} className="input" rows={3} placeholder="e.g. Mention that the Delhi branch is closed on Sunday. Offer to send the books by registered post."
@@ -409,6 +410,42 @@ function ClaudeReading({ c, groups, subTags, analyst, onReviewed }: { c: any; gr
 			</div>
 			{c.needs_review && c.review_reason && <div className="small mt-4">{c.review_reason}{analyst ? ' To correct it, choose the right tab above; Gita Mail keeps the correction as an example for similar emails.' : ''}</div>}
 			{open && <div className="xs muted mt-4">{g.reasoning || 'No reasoning given.'}</div>}
+		</div>
+	);
+}
+
+/** Standard documents (Settings → Documents) attached to this reply: a checklist, the chosen ones as removable chips,
+ * and Claude's suggestions, which are added only when someone clicks them. */
+function AttachDocs({ emailId, chosen, suggested, onDone }: { emailId: number; chosen: any[]; suggested: { id: number; name: string }[]; onDone: () => void }) {
+	const toast = useToast();
+	const [open, setOpen] = useState(false);
+	const docs = useQuery({ queryKey: ['documents'], queryFn: () => api('/documents'), enabled: open || suggested.length > 0 });
+	const ids = chosen.map((a) => Number(a.id));
+	const save = useMutation({ mutationFn: (next: number[]) => api(`/emails/${emailId}/attachments`, { method: 'PUT', body: { documentIds: next } }), onSuccess: onDone, onError: (e: any) => toast(e.message, 'error') });
+	const toggle = (id: number) => save.mutate(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+	const offer = suggested.filter((s) => !ids.includes(s.id));
+	return (
+		<div className="attach-docs mt-12">
+			<div className="row gap-8 wrap">
+				<div className="attach-menu">
+					<button className="btn sm" onClick={() => setOpen(!open)} aria-expanded={open}><MdAttachFile /> Attach documents</button>
+					{open && (
+						<div className="attach-pop" role="listbox" aria-multiselectable="true">
+							{!docs.data ? <Loader small /> : docs.data.map((d: any) => (
+								<label key={d.id} className={`attach-opt ${d.has_file ? '' : 'disabled'}`} title={d.has_file ? d.filename : 'No PDF yet: upload one in Settings → Documents'}>
+									<input type="checkbox" disabled={!d.has_file || save.isPending} checked={ids.includes(Number(d.id))} onChange={() => toggle(Number(d.id))} /> {d.name}{!d.has_file && <span className="xs faint"> · no PDF yet</span>}
+								</label>
+							))}
+							<div className="xs faint" style={{ padding: '6px 8px' }}>Manage in Settings → Documents</div>
+						</div>
+					)}
+				</div>
+				{chosen.map((a) => (
+					<span key={a.id} className="doc-chip"><MdPictureAsPdf /> {a.name}<button className="btn ghost icon sm" onClick={() => toggle(Number(a.id))} aria-label={`Remove ${a.name}`}><MdClose /></button></span>
+				))}
+				{offer.length > 0 && <span className="xs faint">Claude suggests:</span>}
+				{offer.map((s) => <button key={s.id} className="btn ghost sm suggest-doc" onClick={() => toggle(s.id)} title="Attach this document">+ {s.name}</button>)}
+			</div>
 		</div>
 	);
 }
