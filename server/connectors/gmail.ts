@@ -203,7 +203,7 @@ function parseAddressList(v: string | undefined): Address[] {
 
 const b64 = (s: string) => Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
 
-function extractBody(payload: any): string {
+function extractBodies(payload: any): { text: string; html: string } {
 	let plain = '';
 	let html = '';
 	const walk = (p: any) => {
@@ -213,19 +213,32 @@ function extractBody(payload: any): string {
 		(p.parts || []).forEach(walk);
 	};
 	walk(payload);
-	return plain || (html ? htmlToText(html) : '');
+	return { text: plain || (html ? htmlToText(html) : ''), html };
+}
+
+/** The HTML (and text) of one message, for emails read before the HTML was kept. */
+export async function gmailMessageBodies(mb: MailboxRow, messageId: string): Promise<{ text: string; html: string; attachments: ReturnType<typeof extractAttachments> }> {
+	const tok = mb.provider === 'gmail_app' ? await delegatedToken(mb.address, GMAIL_READONLY) : await accessToken(mb);
+	const m = await gget(`${API}/messages/${encodeURIComponent(messageId)}?format=full`, tok);
+	return { ...extractBodies(m.payload), attachments: extractAttachments(m.payload) };
 }
 
 /** Files attached to a Gmail message: name, type, size and the attachment id to fetch it when opened. */
-function extractAttachments(payload: any): { id: string; filename: string; mimeType: string; size: number }[] {
-	const out: { id: string; filename: string; mimeType: string; size: number }[] = [];
+function extractAttachments(payload: any): { id: string; filename: string; mimeType: string; size: number; contentId?: string; inline?: boolean }[] {
+	const out: { id: string; filename: string; mimeType: string; size: number; contentId?: string; inline?: boolean }[] = [];
 	const walk = (p: any) => {
 		if (!p) return;
-		if (p.filename && p.body?.attachmentId) out.push({ id: p.body.attachmentId, filename: String(p.filename).slice(0, 200), mimeType: p.mimeType || 'application/octet-stream', size: Number(p.body.size) || 0 });
+		if (p.body?.attachmentId && (p.filename || /^image\//.test(p.mimeType || ''))) {
+			const h: Record<string, string> = {};
+			for (const x of p.headers || []) h[String(x.name).toLowerCase()] = x.value;
+			const cid = (h['content-id'] || '').replace(/[<>]/g, '').trim();
+			const inline = /^inline/i.test(h['content-disposition'] || '') || (!!cid && !p.filename);
+			out.push({ id: p.body.attachmentId, filename: String(p.filename || `image${out.length + 1}.${(p.mimeType || 'image/png').split('/')[1]}`).slice(0, 200), mimeType: p.mimeType || 'application/octet-stream', size: Number(p.body.size) || 0, ...(cid ? { contentId: cid } : {}), ...(inline ? { inline: true } : {}) });
+		}
 		(p.parts || []).forEach(walk);
 	};
 	walk(payload);
-	return out.slice(0, 20);
+	return out.slice(0, 30);
 }
 
 /** The bytes of one attachment (fetched only when someone opens it). */
@@ -257,7 +270,7 @@ export function normalizeGmail(m: any, mailbox = ''): NormalizedMessage {
 		to: parseAddressList(headers['to']),
 		cc: parseAddressList(headers['cc']),
 		subject: headers['subject'] || '',
-		bodyText: extractBody(m.payload),
+		...(() => { const b = extractBodies(m.payload); return { bodyText: b.text, bodyHtml: b.html || undefined }; })(),
 		sentAt: new Date(Number(m.internalDate) || headers['date'] || Date.now()),
 		hasAttachments: /"filename":"[^"]+"/.test(JSON.stringify(m.payload || {})),
 		attachments: extractAttachments(m.payload),

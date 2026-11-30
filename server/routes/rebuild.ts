@@ -11,6 +11,7 @@ import path from 'node:path';
 import { one, q, tx, databaseUrl } from '../db';
 import { HttpError, type Router } from '../http';
 import { audit } from '../audit';
+import { frameDocument, plainToHtml, sanitizeEmailHtml } from '../email/html';
 import { aiConfig } from '../ai/config';
 import { aiPaused, aiProvider, readySql } from '../ai/llm';
 import { requireRole } from '../auth';
@@ -27,7 +28,7 @@ import { confirmBatch, cancelBatch } from '../uploads/batches';
 import { importStock } from '../stock/stock';
 import { listKalyanCustomers, KALYAN_EXPORT_HEADER, kalyanExportRows } from '../kalyan/customers';
 import { kalyanYearOf } from '../kalyan/year';
-import { gmailAttachment } from '../connectors/gmail';
+import { gmailAttachment, gmailMessageBodies } from '../connectors/gmail';
 import type { MailboxRow } from '../connectors/types';
 
 const run = promisify(execFile);
@@ -83,6 +84,8 @@ function emailWhere(orgId: number, qs: URLSearchParams) {
 	}
 	return { where: where.join(' and '), params };
 }
+
+const inlineCache = new Map<string, string>();
 
 export function registerRebuild(r: Router, deps: { kickWorker: (mailboxId?: number) => Promise<unknown>; kickUploads: () => Promise<void> }) {
 	// ── Emails ──
@@ -289,9 +292,58 @@ Rules:
 		const mb = await one<MailboxRow>('select * from mailboxes where id=$1', [e.mailbox_id]);
 		if (!mb || !['gmail', 'gmail_app'].includes(mb.provider)) throw new HttpError(400, 'This attachment can only be opened in the mailbox itself');
 		const bytes = await gmailAttachment(mb, e.provider_message_id, a.id);
-		const inline = /^(image\/|application\/pdf)/.test(a.mimeType) && ctx.query.get('download') !== '1';
-		return new Response(bytes as any, { headers: { 'content-type': a.mimeType || 'application/octet-stream', 'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${String(a.filename).replace(/"/g, '')}"`, 'cache-control': 'private, max-age=3600' } });
+		// previewable types open in the browser; anything else (and SVG, which can carry script) downloads; the response is
+		// sandboxed so nothing in it can run as Gita Mail
+		const inline = /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf|text\/plain)$/i.test(a.mimeType || '') && ctx.query.get('download') !== '1';
+		const name = String(a.filename).replace(/["\r\n]/g, '');
+		return new Response(bytes as any, { headers: {
+			'content-type': inline ? a.mimeType : 'application/octet-stream',
+			'content-disposition': `${inline ? 'inline' : 'attachment'}; filename="${name.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+			'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=3600' } });
 	});
+	/**
+	 * One email as it was sent, for the reading panel: sanitised HTML in a frame document (remote images blocked unless
+	 * images=1), inline images embedded. Emails read before the HTML was kept are fetched from Gmail once and stored.
+	 */
+	r.get('/api/emails/message/:emailId/view', async (ctx) => {
+		const id = Number(ctx.params.emailId);
+		if (!Number.isSafeInteger(id) || id <= 0) throw new HttpError(404, 'Email not found');
+		const e = await one<any>(`select e.id, e.provider_message_id, e.attachments, e.mailbox_id, e.body_html, e.body_text, e.html_checked from emails e where e.id=$1 and e.org_id=$2`, [id, ctx.user!.orgId]);
+		if (!e) throw new HttpError(404, 'Email not found');
+		const mb = e.mailbox_id ? await one<MailboxRow>('select * from mailboxes where id=$1', [e.mailbox_id]) : null;
+		const gmail = !!mb && ['gmail', 'gmail_app'].includes(mb.provider) && !!e.provider_message_id;
+		let html: string | null = e.body_html;
+		let attachments: any[] = e.attachments || [];
+		if (!html && !e.html_checked && gmail) {
+			try {
+				const b = await gmailMessageBodies(mb!, e.provider_message_id);
+				html = b.html || null;
+				if (b.attachments.length) attachments = b.attachments;
+				await q('update emails set body_html=$2, html_checked=true, attachments=$3 where id=$1', [id, html && html.length <= 1_000_000 ? html : null, JSON.stringify(attachments)]);
+			} catch (err: any) {
+				console.error('[view] could not fetch the HTML of email', id, err.message);
+			}
+		}
+		const inline: Record<string, string> = {};
+		if (html && gmail) {
+			for (const a of attachments.filter((x) => x.contentId && /^image\/(png|jpe?g|gif|webp)$/i.test(x.mimeType) && x.size <= 600_000).slice(0, 8)) {
+				const key = `${id}:${a.contentId}`;
+				let data = inlineCache.get(key);
+				if (!data) {
+					try { data = `data:${a.mimeType};base64,${(await gmailAttachment(mb!, e.provider_message_id, a.id)).toString('base64')}`; } catch { continue; }
+					inlineCache.set(key, data);
+					if (inlineCache.size > 200) inlineCache.delete(inlineCache.keys().next().value!);
+				}
+				inline[a.contentId] = data;
+			}
+		}
+		const safe = html ? sanitizeEmailHtml(html, { inline, remoteImages: ctx.query.get('images') === '1' }) : { html: plainToHtml(e.body_text || ''), blockedImages: 0 };
+		return {
+			doc: frameDocument(safe.html), blockedImages: safe.blockedImages, html: !!html,
+			attachments: attachments.map((a, i) => ({ idx: i, filename: a.filename, mimeType: a.mimeType, size: a.size, inline: !!a.inline })),
+		};
+	});
+
 	/** Reads book codes and quantities from an attached order list (Excel, CSV or PDF) for the quote builder. */
 	r.post('/api/emails/attachment/:emailId/:idx/read', async (ctx) => {
 		const e = await one<any>(`select e.provider_message_id, e.attachments, e.mailbox_id from emails e where e.id=$1 and e.org_id=$2`, [Number(ctx.params.emailId), ctx.user!.orgId]);

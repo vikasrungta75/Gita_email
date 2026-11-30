@@ -5,10 +5,10 @@
  * Search, filters on every column, sorting on every column, saved views and keyboard shortcuts
  * (j / k next and previous, / search, Enter open, Esc close).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdAttachFile, MdBookmarkAdd, MdDelete, MdSearch, MdSync, MdViewAgenda, MdViewSidebar, MdViewList } from 'react-icons/md';
+import { MdAttachFile, MdBookmarkAdd, MdDelete, MdSearch, MdSync } from 'react-icons/md';
 import { api, qs } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
@@ -16,9 +16,6 @@ import { Empty, Loader, Modal, PageHead } from '../components/ui';
 import EmailPane, { Completeness, LevelTag, StatusTag, inr } from '../components/EmailPane';
 import { ago, fmtDate, fmtDateTime } from '../lib/format';
 
-type Pane = 'right' | 'bottom' | 'off';
-const PANE_KEY = 'gitamail_reading_pane';
-const loadPane = (): Pane => { try { return (localStorage.getItem(PANE_KEY) as Pane) || 'right'; } catch { return 'right'; } };
 const FILTER_KEYS = ['q', 'status', 'criticality', 'subtag', 'reason', 'mailbox', 'minComp', 'maxComp', 'attachments', 'question', 'showSent', 'from', 'to'];
 
 export default function Emails() {
@@ -64,8 +61,6 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 	const toast = useToast();
 	const qc = useQueryClient();
 	const { sp, setSp, f, sort, dir, set } = useFilterParams();
-	const [pane, setPaneState] = useState<Pane>(loadPane);
-	const setPane = (p: Pane) => { setPaneState(p); try { localStorage.setItem(PANE_KEY, p); } catch { /* per-viewer convenience */ } };
 	const [search, setSearch] = useState(f.q);
 	useEffect(() => { const t = setTimeout(() => search !== f.q && set({ q: search }), 350); return () => clearTimeout(t); });
 	const [limit, setLimit] = useState(100);
@@ -73,7 +68,23 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 	const { data, isLoading, isFetching } = useQuery({ queryKey: ['emails', query], queryFn: () => api(`/emails${qs(query)}`), placeholderData: keepPreviousData, refetchInterval: 60_000 });
 	const rows: any[] = data?.rows || [];
 	const open = Number(sp.get('open')) || null;
-	const setOpen = (id: number | null) => { const n = new URLSearchParams(sp); if (id) n.set('open', String(id)); else n.delete('open'); setSp(n, { replace: true }); };
+	// opening an email keeps the list (and its filters) underneath; closing restores where the list was scrolled to
+	const listWrap = useRef<HTMLDivElement>(null);
+	const saved = useRef<{ win: number; table: number } | null>(null);
+	const lastOpen = useRef<number | null>(null);
+	const setOpen = (id: number | null) => {
+		if (id && !open) saved.current = { win: window.scrollY, table: listWrap.current?.querySelector('.table-wrap')?.scrollTop || 0 };
+		const n = new URLSearchParams(sp); if (id) n.set('open', String(id)); else n.delete('open'); setSp(n, { replace: true });
+	};
+	useLayoutEffect(() => {
+		if (open || !saved.current) return;
+		const { win, table } = saved.current;
+		const t = listWrap.current?.querySelector('.table-wrap');
+		if (t) t.scrollTop = table;
+		window.scrollTo(0, win);
+		document.querySelector(`[data-email="${lastOpen.current}"]`)?.classList.add('just-open');
+	}, [open]);
+	useEffect(() => { if (open) { lastOpen.current = open; window.scrollTo(0, 0); } }, [open]);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const [syncDays, setSyncDays] = useState<number>(meta.syncDays || 90);
 	const sync = useMutation({ mutationFn: (days?: number) => api('/emails/sync', { body: { days } }), onSuccess: () => toast('Reading mail now. New emails appear in a few minutes.'), onError: (e: any) => toast(e.message, 'error') });
@@ -109,11 +120,12 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 	const group = (meta.groups || []).find((g: any) => g.key === tab);
 	const subTags: string[] = group ? group.subTags : (meta.groups || []).flatMap((g: any) => g.subTags);
 	const active = FILTER_KEYS.filter((k) => k !== 'q' && f[k]).length;
-	const compact = pane === 'right' && !!open;
 	const waiting = (d?: string) => (d ? ago(d).replace(' ago', '') : '');
 
 	return (
 		<>
+			{open && <div className="email-detail card"><EmailPane id={open} meta={meta} onClose={() => setOpen(null)} /></div>}
+			<div ref={listWrap} style={{ display: open ? 'none' : undefined }}>
 			<div className="filter-strip wrap mb-8">
 				<div className="search-box"><MdSearch /><input ref={searchRef} className="input sm" placeholder="Search sender, subject, text, order no., Kalyan no., book code  ( / )" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search emails" /></div>
 				<select className={`input sm drop ${f.status ? 'on' : ''}`} value={f.status} onChange={(e) => set({ status: e.target.value })} aria-label="Reply status">
@@ -139,11 +151,6 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 					<option value="">Saved views{meta.views?.length ? ` (${meta.views.length})` : ''}</option>{(meta.views || []).map((v: any) => <option key={v.id} value={v.query}>{v.name}</option>)}
 				</select>
 				<button className="btn ghost icon sm" title="Save this view" aria-label="Save this view" onClick={() => setSaving(true)}><MdBookmarkAdd /></button>
-				<div className="segmented" title="Reading pane">
-					<button className={pane === 'right' ? 'on' : ''} onClick={() => setPane('right')} title="Reading pane on the right" aria-label="Reading pane on the right"><MdViewSidebar /></button>
-					<button className={pane === 'bottom' ? 'on' : ''} onClick={() => setPane('bottom')} title="Reading pane below" aria-label="Reading pane below"><MdViewAgenda /></button>
-					<button className={pane === 'off' ? 'on' : ''} onClick={() => setPane('off')} title="No reading pane (opens in a window)" aria-label="No reading pane"><MdViewList /></button>
-				</div>
 				{can('manager') && <div className="row gap-4">
 					<select className="input sm" value={syncDays} onChange={(e) => setSyncDays(Number(e.target.value))} aria-label="Sync window" title="How far back mail is read">
 						<option value={30}>30 days</option><option value={60}>60 days</option><option value={90}>90 days</option>
@@ -152,27 +159,21 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 				</div>}
 			</div>
 
-			<div className={`email-layout pane-${pane} ${open ? 'has-open' : ''}`}>
+			<div className="email-layout">
 				<div className="email-list card">
 					{isLoading ? <Loader /> : !rows.length ? <Empty text={tab === 'not_for_reply' ? 'Nothing here.' : 'No emails match. Change the filters, or press Sync to read new mail.'} /> : (
 						<div className="table-wrap sticky"><table className="table email-table">
 							<thead><tr>
 								<Th k="criticality" l="!" />
-								{compact ? <Th k="received" l="Email" /> : <><Th k="sender" l="From" /><Th k="subject" l="Subject" /><Th k="group" l="Group" /><Th k="mailbox" l="Mailbox" /></>}
+								<Th k="sender" l="From" /><Th k="subject" l="Subject" /><Th k="group" l="Group" /><Th k="mailbox" l="Mailbox" />
 								<Th k="completeness" l="Complete" num />
 								<Th k="status" l="Status" />
-								{!compact && <><Th k="received" l="Received" /><Th k="waiting" l="Waiting" /></>}
+								<Th k="received" l="Received" /><Th k="waiting" l="Waiting" />
 							</tr></thead>
 							<tbody>{rows.map((r) => (
 								<tr key={r.id} data-email={r.id} className={`click ${open === r.id ? 'selected' : ''}`} onClick={() => setOpen(r.id)}>
 									<td><LevelTag level={r.criticality} /></td>
-									{compact ? (
-										<td className="small" style={{ maxWidth: 360 }}>
-											<div className="row-between gap-8"><b className="truncate">{r.from_name || r.from_address}</b><span className="xs faint nowrap">{fmtDate(r.last_inbound_at, 'd MMM, HH:mm')}</span></div>
-											<div className="truncate">{r.has_attachments && <MdAttachFile className="faint" />} {r.subject || '(no subject)'}</div>
-											<div className="xs faint truncate">{(meta.groups.find((g: any) => g.key === r.primary_group) || {}).label}{r.sub_tags?.[0] ? ` · ${meta.subTags[r.sub_tags[0]]}` : ''}{r.questions > 0 ? ` · ${r.questions} question${r.questions > 1 ? 's' : ''}` : ''}</div>
-										</td>
-									) : <>
+									<>
 										<td className="small" style={{ maxWidth: 180 }}><div className="truncate"><b>{r.from_name || r.from_address}</b></div></td>
 										<td className="small" style={{ maxWidth: 380 }}>
 											<div className="truncate">{r.has_attachments && <MdAttachFile className="faint" />} {r.subject || '(no subject)'}</div>
@@ -180,11 +181,11 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 										</td>
 										<td className="xs">{(meta.groups.find((g: any) => g.key === r.primary_group) || {}).label}{r.sub_tags?.[0] ? <div className="faint">{meta.subTags[r.sub_tags[0]]}</div> : null}</td>
 										<td className="xs faint" style={{ maxWidth: 160 }}>{(r.mailboxes || []).map((a: string) => a.split('@')[0]).join(', ')}</td>
-									</>}
+									</>
 									<td className="num"><Completeness v={r.completeness} /></td>
 									<td><StatusTag s={r.reply_status} /></td>
-									{!compact && <><td className="xs nowrap" title={fmtDateTime(r.last_inbound_at)}>{fmtDate(r.last_inbound_at, 'd MMM, HH:mm')}</td>
-										<td className="xs nowrap">{r.reply_status === 'sent' ? '' : waiting(r.last_inbound_at)}</td></>}
+									<td className="xs nowrap" title={fmtDateTime(r.last_inbound_at)}>{fmtDate(r.last_inbound_at, 'd MMM, HH:mm')}</td>
+										<td className="xs nowrap">{r.reply_status === 'sent' ? '' : waiting(r.last_inbound_at)}</td>
 								</tr>
 							))}</tbody>
 						</table></div>
@@ -194,9 +195,8 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 						{rows.length < data.total && <button className="btn sm" onClick={() => setLimit(limit + 200)}>Show more</button>}
 					</div>}
 				</div>
-				{open && pane !== 'off' && <div className="email-pane card"><EmailPane id={open} meta={meta} onClose={() => setOpen(null)} /></div>}
 			</div>
-			{open && pane === 'off' && <Modal wide title="Email" onClose={() => setOpen(null)}><EmailPane id={open} meta={meta} /></Modal>}
+			</div>
 			{saving && (
 				<Modal title="Save this view" onClose={() => setSaving(false)} footer={<><button className="btn" onClick={() => setSaving(false)}>Cancel</button><button className="btn primary" disabled={!viewName.trim()} onClick={() => saveView.mutate()}>Save</button></>}>
 					<div className="field"><label>Name</label><input className="input" autoFocus value={viewName} onChange={(e) => setViewName(e.target.value)} placeholder="e.g. Critical Kalyan, completeness below 50%" /></div>
@@ -233,7 +233,8 @@ function BulkTab({ meta }: { meta: any }) {
 					</button>
 				))}</div>
 			</div>
-			<div className={`email-layout pane-right ${open ? 'has-open' : ''}`}>
+			{open && <div className="email-detail card"><EmailPane id={open} meta={meta} onClose={() => setOpen(null)} /></div>}
+			<div style={{ display: open ? 'none' : undefined }}>
 				<div className="email-list card">
 					{isLoading ? <Loader /> : !(data || []).length ? <Empty text="No bulk orders or quote requests yet. Emails sorted into New order — bulk appear here." /> : (
 						<div className="table-wrap sticky"><table className="table">
@@ -253,7 +254,6 @@ function BulkTab({ meta }: { meta: any }) {
 						</table></div>
 					)}
 				</div>
-				{open && <div className="email-pane card"><EmailPane id={open} meta={meta} onClose={() => setOpen(null)} /></div>}
 			</div>
 		</>
 	);

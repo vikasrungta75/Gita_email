@@ -30,6 +30,8 @@ import { loadAiConfig } from '../server/ai/config';
 import { analysisCoverage } from '../server/analyze';
 import { migrations } from '../server/migrations';
 import { rulesRequested, clearAiPause } from '../server/ai/llm';
+import { encrypt } from '../server/crypto';
+import { sanitizeEmailHtml } from '../server/email/html';
 
 // ── pricing rules ──
 const F = DEFAULTS.freight, D = DEFAULTS.discount;
@@ -573,6 +575,62 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 		await q("update ai_state set paused_until=null where id=1").catch(() => {});
 	}
 }
+// ── acceptance 8: the original email shows as sent (HTML table, Hindi), safely; attachments are listed and open ──
+{
+	const clean = sanitizeEmailHtml('<p onclick="x()">नमस्ते</p><script>alert(1)</script><iframe src="https://evil"></iframe><a href="javascript:alert(1)">x</a><img src="https://track.example/p.gif" width="1" height="1"><img src="https://cdn.example/logo.png"><table><tr><td>Sundarkand</td><td>100</td></tr></table>');
+	assert.ok(!/script|iframe|onclick|javascript:/i.test(clean.html), 'scripts, frames, handlers and javascript: links removed');
+	assert.ok(!/track\.example|cdn\.example/.test(clean.html), 'remote images and tracking pixels blocked');
+	assert.ok(clean.html.includes('<table>') && clean.html.includes('नमस्ते'), 'tables and Hindi kept');
+	assert.ok(clean.blockedImages >= 1, 'blocked images are counted so they can be shown on request');
+	assert.ok(sanitizeEmailHtml('<img src="https://cdn.example/logo.png">', { remoteImages: true }).html.includes('cdn.example'), 'shown when asked');
+
+	const conv = await one<any>("select id from conversations where org_id=$1 and message_count > 0 order by id limit 1", [orgId]);
+	const gmb = await one<any>(`insert into mailboxes (org_id, provider, address, credentials_enc) values ($1,'gmail','html-test@gitapress.org',$2)
+		on conflict (org_id, provider, lower(address)) do update set credentials_enc=excluded.credentials_enc returning id`, [orgId, encrypt(JSON.stringify({ refresh_token: 'test-refresh' }))]);
+	const em = await one<any>(`insert into emails (org_id, mailbox_id, conversation_id, provider_message_id, direction, from_address, subject, body_text, body_clean, sent_at, dedup_key, content_hash, attachments)
+		values ($1, $2, $3, 'html-test-1', 'inbound', 'reader@example.com', 'Order list', 'Sundarkand 100', 'Sundarkand 100', now(), 'html-test-1', 'html-test-1', '[]') returning id`, [orgId, gmb.id, conv.id]);
+	const b64 = (x: string | Buffer) => Buffer.from(x).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+	const pdfBytes = Buffer.from('%PDF-1.4\n% test\n');
+	const realFetch = globalThis.fetch;
+	let full = 0;
+	(globalThis as any).fetch = async (url: any, init: any) => {
+		const u = String(url);
+		if (u.startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+		if (u.includes('/messages/html-test-1/attachments/att-pdf')) return new Response(JSON.stringify({ data: b64(pdfBytes) }), { status: 200 });
+		if (u.includes('/messages/html-test-1')) {
+			full++;
+			return new Response(JSON.stringify({ id: 'html-test-1', payload: { mimeType: 'multipart/mixed', parts: [
+				{ mimeType: 'multipart/alternative', parts: [
+					{ mimeType: 'text/plain', body: { data: b64('Sundarkand 100') } },
+					{ mimeType: 'text/html', body: { data: b64('<div>प्रणाम</div><table border="1"><tr><th>Book</th><th>Qty</th></tr><tr><td>Sundarkand</td><td>100</td></tr></table><script>steal()</script>') } }] },
+				{ mimeType: 'application/pdf', filename: 'order-list.pdf', headers: [{ name: 'Content-Disposition', value: 'attachment; filename="order-list.pdf"' }], body: { attachmentId: 'att-pdf', size: pdfBytes.length } },
+			] } }), { status: 200 });
+		}
+		return realFetch(url, init);
+	};
+	try {
+		const v = await call('GET', `/api/emails/message/${em.id}/view`);
+		assert.equal(v.status, 200, JSON.stringify(v.data));
+		assert.equal(v.data.html, true, 'the HTML version is fetched from Gmail');
+		assert.ok(v.data.doc.includes('<table') && v.data.doc.includes('<td>Sundarkand</td>') && v.data.doc.includes('प्रणाम'), 'table and Hindi shown as sent');
+		assert.ok(!/steal\(\)|<script/i.test(v.data.doc), 'no scripts');
+		const pdfA = v.data.attachments.find((a: any) => a.filename === 'order-list.pdf');
+		assert.ok(pdfA && pdfA.mimeType === 'application/pdf' && !pdfA.inline, 'the PDF attachment is listed');
+		await call('GET', `/api/emails/message/${em.id}/view`);
+		assert.equal(full, 1, 'fetched once, then kept');
+		const res = await handle(new Request(`http://x/api/emails/attachment/${em.id}/${pdfA.idx}`, { headers: { authorization: `Bearer ${token}` } }));
+		assert.equal(res.status, 200);
+		assert.match(res.headers.get('content-type') || '', /application\/pdf/);
+		assert.match(res.headers.get('content-disposition') || '', /^inline/, 'PDFs open in the preview');
+		assert.match(res.headers.get('content-security-policy') || '', /sandbox/);
+		assert.deepEqual(Buffer.from(await res.arrayBuffer()), pdfBytes, 'the PDF opens');
+		assert.equal((await call('GET', '/api/emails/message/abc/view')).status, 404);
+	} finally {
+		(globalThis as any).fetch = realFetch;
+		await q('delete from emails where id=$1', [em.id]); await q('delete from mailboxes where id=$1', [gmb.id]);
+	}
+}
+
 // ── Delete emails: AI-analysed, not AI-analysed, or both; nothing else is touched ──
 {
 	const convs = await q<any>('select id from conversations where org_id=$1 and message_count > 0 order by id', [orgId]);

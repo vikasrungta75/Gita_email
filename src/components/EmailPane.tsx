@@ -6,13 +6,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdAttachFile, MdAutoAwesome, MdCancel, MdCheckCircle, MdEdit, MdOpenInNew, MdPictureAsPdf, MdRefresh, MdSchedule, MdSend, MdUndo, MdVisibility } from 'react-icons/md';
+import { MdAttachFile, MdAutoAwesome, MdCancel, MdClose, MdDownload, MdCheckCircle, MdEdit, MdOpenInNew, MdPictureAsPdf, MdRefresh, MdSchedule, MdSend, MdUndo, MdVisibility } from 'react-icons/md';
 import { api } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Loader, Modal } from './ui';
 import { fmtDateTime, ago } from '../lib/format';
-import { openFile, download } from '../lib/files';
+import { openFile, download, authFetch } from '../lib/files';
 
 const MARK = /\[\[\s*(ok|provide)\s*:\s?(.*?)\]\](?!\])/gis;
 export const LEVEL_COLOR: Record<string, string> = { critical: '#DC2626', high: '#EA580C', medium: '#CA8A04', low: '#64748B' };
@@ -62,6 +62,7 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 	const [rewrite, setRewrite] = useState<{ before: string; after: string } | null>(null);
 	const [later, setLater] = useState(false);
 	const [asSent, setAsSent] = useState(false);
+	const [narrowTab, setNarrowTab] = useState<'reply' | 'email'>('reply');
 	const [laterAt, setLaterAt] = useState('');
 	const editor = useRef<HTMLTextAreaElement>(null);
 
@@ -89,22 +90,27 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 	const facts: any[] = c?.facts || [];
 	const draft = data?.draft;
 	const missing = useMemo(() => (draft?.body || '').match(/\[\[\s*provide\s*:/gi)?.length || 0, [draft?.body]);
-	if (error) return <div className="pane"><div className="pane-head"><div className="grow small">{(error as any).message}</div>{onClose && <button className="btn ghost icon sm" aria-label="Close" onClick={onClose}><MdCancel /></button>}</div></div>;
-	if (isLoading || !c) return <div className="pane"><Loader /></div>;
+	if (error) return <div className="detail"><div className="detail-head">{onClose && <button className="btn icon detail-close" aria-label="Close and go back to the list" onClick={onClose}><MdClose /></button>}<div className="grow small">{(error as any).message}</div></div></div>;
+	if (isLoading || !c) return <div className="detail"><Loader /></div>;
 	const inbound = data.emails.filter((e: any) => e.direction === 'inbound');
 	const secs = draft?.send_at ? Math.max(0, Math.round((new Date(draft.send_at).getTime() - now) / 1000)) : 0;
 	const analyst = can('analyst');
 
 	return (
-		<div className="pane">
-			<div className="pane-head">
-				<div className="grow">
-					<h2 className="pane-subject">{c.subject || '(no subject)'}</h2>
-					<div className="xs faint">{inbound.at(-1)?.from_name} &lt;{inbound.at(-1)?.from_address}&gt; · to {data.mailboxes.join(', ')} · {fmtDateTime(c.last_inbound_at)}</div>
+		<div className="detail">
+			<div className="detail-head">
+				{onClose && <button className="btn icon detail-close" aria-label="Close and go back to the list" title="Close (Esc)" onClick={onClose}><MdClose /></button>}
+				<div className="grow" style={{ minWidth: 0 }}>
+					<h2 className="pane-subject truncate">{c.subject || '(no subject)'}</h2>
+					<div className="xs faint truncate">{inbound.at(-1)?.from_name} &lt;{inbound.at(-1)?.from_address}&gt; · to {data.mailboxes.join(', ')} · {fmtDateTime(c.last_inbound_at)}</div>
 				</div>
-				{onClose && <button className="btn ghost icon sm" aria-label="Close" onClick={onClose}><MdCancel /></button>}
+				<div className="segmented detail-tabs" role="tablist">
+					<button className={narrowTab === 'reply' ? 'on' : ''} onClick={() => setNarrowTab('reply')}>Reply</button>
+					<button className={narrowTab === 'email' ? 'on' : ''} onClick={() => setNarrowTab('email')}>Original email ({data.emails.length})</button>
+				</div>
 			</div>
-
+			<div className={`detail-cols show-${narrowTab}`}>
+			<div className="detail-col detail-reply" aria-label="Reply">
 			<div className="pane-tags">
 				<select className="input sm" disabled={!analyst} value={c.primary_group || ''} onChange={(e) => tag.mutate({ primary_group: e.target.value, sub_tags: [] })} aria-label="Group">
 					{groups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
@@ -203,8 +209,12 @@ export default function EmailPane({ id, meta, onClose }: { id: number; meta: any
 						</div>
 					)}
 
-			{/* 4. the whole mail trail, newest first */}
-			<MailTrail emails={data.emails} isBulk={c.primary_group === 'bulk_order' && !!data.bulk} bulkId={data.bulk?.id} onErr={err} />
+			</div>
+			{/* right: the original email and the whole thread, read-only */}
+			<div className="detail-col detail-thread" aria-label="Original email and thread">
+				<MailTrail emails={data.emails} isBulk={c.primary_group === 'bulk_order' && !!data.bulk} bulkId={data.bulk?.id} onErr={err} />
+			</div>
+			</div>
 
 			{asSent && draft && <SentPreview draftId={draft.id} onClose={() => setAsSent(false)} />}
 			{rewrite && (
@@ -300,9 +310,8 @@ function SentPreview({ draftId, onClose }: { draftId: number; onClose: () => voi
 	);
 }
 
-/** Every email in the thread, newest first: the reader's emails, Gita Press replies (also those sent from Gita Mail and
- * not yet synced) and internal notes. The email being answered is marked. Long emails are folded; the quoted text of
- * earlier messages is hidden unless asked for. */
+/** Every email in the thread, newest first, each shown as it was sent (sanitised HTML in a sandboxed frame), with its
+ * attachments. The email being answered is marked. */
 function MailTrail({ emails, isBulk, bulkId, onErr }: { emails: any[]; isBulk: boolean; bulkId?: number; onErr: (e: any) => void }) {
 	const list = [...emails].reverse();
 	const answering = list.find((e) => e.direction === 'inbound')?.id;
@@ -314,13 +323,17 @@ function MailTrail({ emails, isBulk, bulkId, onErr }: { emails: any[]; isBulk: b
 	);
 }
 
+const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const fileKind = (mime: string, name: string) => (/pdf/i.test(mime) ? 'PDF' : /^image\//i.test(mime) ? 'Image' : /sheet|excel|csv/i.test(`${mime} ${name}`) ? 'Spreadsheet' : /word|document/i.test(mime) ? 'Document' : (name.split('.').pop() || 'File').toUpperCase());
+
 function TrailMessage({ e, answering, isBulk, bulkId, onErr }: { e: any; answering: boolean; isBulk: boolean; bulkId?: number; onErr: (e: any) => void }) {
-	const [full, setFull] = useState(false);
-	const [open, setOpen] = useState(false);
-	const clean = (e.body_clean || e.body_text || '').trim();
-	const text = full ? (e.body_text || clean) : clean;
-	const long = text.length > 1400 || text.split('\n').length > 22;
-	const who = e.direction === 'inbound' ? (e.from_name || e.from_address) : e.direction === 'internal' ? `${e.from_name || e.from_address} (internal)` : e.from_app ? e.from_name : `Gita Press (${e.from_address})`;
+	const [images, setImages] = useState(false);
+	const [quotes, setQuotes] = useState(false);
+	const [preview, setPreview] = useState<any>(null);
+	const fromApp = !!e.from_app;
+	const view = useQuery({ queryKey: ['email-view', e.id, images], queryFn: () => api(`/emails/message/${e.id}/view${images ? '?images=1' : ''}`), enabled: !fromApp, staleTime: 10 * 60_000 });
+	const who = e.direction === 'inbound' ? (e.from_name || e.from_address) : e.direction === 'internal' ? `${e.from_name || e.from_address} (internal)` : fromApp ? e.from_name : `Gita Press (${e.from_address})`;
+	const atts: any[] = (view.data?.attachments || (e.attachments || []).map((a: any, i: number) => ({ ...a, idx: i }))).filter((a: any) => !a.inline);
 	return (
 		<div className={`pane-msg ${e.direction} ${answering ? 'answering' : ''}`}>
 			<div className="row-between gap-8">
@@ -330,23 +343,77 @@ function TrailMessage({ e, answering, isBulk, bulkId, onErr }: { e: any; answeri
 				</div>
 				<div className="row gap-4 nowrap">
 					{answering && <span className="badge on">Replying to this</span>}
-					{e.direction === 'outbound' && <span className="badge">{e.from_app ? 'Sent from Gita Mail' : 'Reply sent'}</span>}
-					{e.body_text && e.body_clean && e.body_text.trim() !== e.body_clean.trim() && <button className="btn ghost sm" onClick={() => setFull(!full)}>{full ? 'Hide quoted text' : 'Show quoted text'}</button>}
+					{e.direction === 'outbound' && <span className="badge">{fromApp ? 'Sent from Gita Mail' : 'Reply sent'}</span>}
 				</div>
 			</div>
-			<div className={`msg-body ${long && !open ? 'folded' : ''}`}>{text || <span className="faint">(no text)</span>}</div>
-			{long && <button className="btn ghost sm" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show the whole email'}</button>}
-			{(e.attachments || []).length > 0 && (
-				<div className="attachments">
-					{e.attachments.map((a: any, i: number) => (
-						<span key={i} className="attachment">
-							<MdAttachFile /> <button className="link-btn" onClick={() => openFile(`/emails/attachment/${e.id}/${i}`).catch(onErr)}>{a.filename}</button>
-							<span className="xs faint"> {Math.round((a.size || 0) / 1024)} KB</span>
-							{isBulk && bulkId && /sheet|excel|csv|pdf/i.test(`${a.mimeType} ${a.filename}`) && <ReadCodes emailId={e.id} idx={i} bulkId={bulkId} />}
+			{fromApp ? <div className="msg-body">{e.body_text}</div>
+				: view.isLoading ? <Loader small />
+					: view.error ? <div className="msg-body">{e.body_clean || e.body_text}</div>
+						: <EmailFrame doc={view.data.doc} quotes={quotes} onQuotes={setQuotes} title={`Email from ${who}`} />}
+			{view.data?.blockedImages > 0 && !images && <button className="btn ghost sm" onClick={() => setImages(true)}>Show {view.data.blockedImages} image{view.data.blockedImages > 1 ? 's' : ''} from the web (may tell the sender you opened it)</button>}
+			{atts.length > 0 && (
+				<div className="att-chips">
+					{atts.map((a: any) => (
+						<span key={a.idx} className="att-chip" title={a.filename}>
+							<button className="att-open" onClick={() => setPreview(a)}><MdAttachFile /> <span className="truncate">{a.filename}</span> <span className="xs faint nowrap">{fileKind(a.mimeType, a.filename)} · {fmtSize(a.size || 0)}</span></button>
+							{isBulk && bulkId && /sheet|excel|csv|pdf/i.test(`${a.mimeType} ${a.filename}`) && <ReadCodes emailId={e.id} idx={a.idx} bulkId={bulkId} />}
 						</span>
 					))}
 				</div>
 			)}
+			{preview && <AttachmentPreview emailId={e.id} a={preview} onClose={() => setPreview(null)} onErr={onErr} />}
 		</div>
+	);
+}
+
+/** One email in a sandboxed frame (no scripts; its CSS stays inside), as tall as its content. */
+function EmailFrame({ doc, quotes, onQuotes, title }: { doc: string; quotes: boolean; onQuotes: (v: boolean) => void; title: string }) {
+	const ref = useRef<HTMLIFrameElement>(null);
+	const [h, setH] = useState(120);
+	const [hasQuotes, setHasQuotes] = useState(false);
+	const fit = () => { const d = ref.current?.contentDocument; if (d?.body) setH(Math.min(20000, Math.max(40, d.documentElement.scrollHeight))); };
+	useEffect(() => {
+		const d = ref.current?.contentDocument;
+		if (!d?.body) return;
+		d.body.classList.toggle('hide-quotes', !quotes);
+		fit();
+	}, [quotes, doc]);
+	return (
+		<>
+			<iframe ref={ref} className="email-frame" title={title} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} style={{ height: h }}
+				onLoad={() => {
+					const d = ref.current?.contentDocument;
+					if (!d?.body) return;
+					const q = d.querySelector('.gmail_quote, blockquote[type="cite"], .gmail_extra, #divRplyFwdMsg, .yahoo_quoted');
+					setHasQuotes(!!q);
+					d.body.classList.toggle('hide-quotes', !quotes);
+					fit();
+					d.querySelectorAll('img').forEach((img) => img.addEventListener('load', fit));
+					try { new ResizeObserver(fit).observe(d.body); } catch { /* older browsers: the load handlers are enough */ }
+				}} />
+			{hasQuotes && <button className="btn ghost sm" onClick={() => onQuotes(!quotes)}>{quotes ? 'Hide quoted text' : 'Show quoted text'}</button>}
+		</>
+	);
+}
+
+/** Opens an attachment: PDFs and images are shown here; anything else downloads. */
+function AttachmentPreview({ emailId, a, onClose, onErr }: { emailId: number; a: any; onClose: () => void; onErr: (e: any) => void }) {
+	const canShow = /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf)$/i.test(a.mimeType || '');
+	const [url, setUrl] = useState<string | null>(null);
+	useEffect(() => {
+		let u: string | null = null;
+		if (!canShow) { download(`/emails/attachment/${emailId}/${a.idx}?download=1`, a.filename).catch(onErr).finally(onClose); return; }
+		authFetch(`/emails/attachment/${emailId}/${a.idx}`).then(async (r) => {
+			if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error || `Could not open the file (${r.status})`);
+			u = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: a.mimeType }));
+			setUrl(u);
+		}).catch((e) => { onErr(e); onClose(); });
+		return () => { if (u) URL.revokeObjectURL(u); };
+	}, [emailId, a.idx]); // eslint-disable-line react-hooks/exhaustive-deps
+	if (!canShow) return null;
+	return (
+		<Modal wide title={a.filename} onClose={onClose} footer={<><button className="btn" onClick={() => download(`/emails/attachment/${emailId}/${a.idx}?download=1`, a.filename).catch(onErr)}><MdDownload /> Download</button><button className="btn primary" onClick={onClose}>Close</button></>}>
+			{!url ? <Loader /> : /pdf/i.test(a.mimeType) ? <iframe className="att-pdf" title={a.filename} src={url} /> : <img className="att-img" src={url} alt={a.filename} />}
+		</Modal>
 	);
 }

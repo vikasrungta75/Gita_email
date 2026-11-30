@@ -1147,4 +1147,9 @@ update conversations set needs_analysis = true, analysis_model = null, ai_retry_
        analysis_pending_reason = 'Analysed by the rules engine before, now waiting for the AI'
  where analysis_model like 'remail-heuristic%';
 ` },
+{ id: '019_email_html', sql: String.raw`
+-- the HTML of each email as sent (sanitised when shown); emails read earlier are fetched from Gmail when opened
+alter table emails add column if not exists body_html text;
+alter table emails add column if not exists html_checked boolean not null default false;
+` },
 ];
