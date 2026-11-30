@@ -2,8 +2,17 @@
 
 ## Emails
 
-**Tabs.** All · Book order issues · Kalyan · New order — bulk · New order — retail · International orders · Others ·
-Bulk orders and quotes · Open questions · Not for reply. An email appears here only after the AI has analysed it;
+**Tabs.** All · Order status / tracking · Book order issues · Kalyan · New order — bulk · New order — retail / price
+enquiry · International · Vendor / business (not a customer) · Others · Bulk orders · Open questions · Needs review ·
+Not for reply. Claude puts each email in its tab. A bulk order needs an explicit request to buy books in quantity;
+banks, printers, advertisers and other businesses offering their services are Vendor / business; "where is my order"
+is Order status / tracking. A request for free books is a New order — retail with the sub-tag *Free books requested*.
+
+**Needs review.** Emails Claude was not sure about, with its reason. Open one and either select **Claude is right** or
+choose the right tab at the top: the correction is kept and given to Claude as an example for similar emails. Every
+email shows what Claude read (tab, how sure, language) and **Why?** for its reasoning.
+
+An email appears here only after Claude has analysed it;
 until then it is not shown at all (Settings → AI shows how many are waiting). The number on a tab is how many emails still need a reply.
 
 **The list.** Criticality, sender, subject, group and sub-tag, mailbox, completeness, reply status, received and waiting
@@ -12,8 +21,12 @@ Sent), criticality, sub-tag, mailbox, completeness, with attachments. Search fin
 order numbers, Kalyan customer numbers and book codes. Save the current filters as a **saved view** (bookmark icon).
 The same email sent to two mailboxes appears once, with both mailboxes.
 
-**Reading pane.** Right, below or off (the three buttons; remembered for you). Keyboard: `j`/`k` or arrows to move,
-`Enter` to open, `/` to search, `Esc` to close.
+**An email** opens side by side: the reply on the left (editable), the original email and the whole thread on the
+right (read-only), each scrolling on its own. The original is shown as it was sent — tables, Hindi, formatting —
+safely: scripts are removed and pictures from the web (which can track opening) are shown only when you select
+**Show images**. Attachments are chips: PDFs and pictures open in a preview, other files download. **✕** (or `Esc`)
+goes back to the list where you were, with your filters. On a narrow screen the two sides are tabs (Reply / Original
+email). Keyboard: `j`/`k` or arrows to move, `Enter` to open, `/` to search.
 
 **On each email:**
 1. **Questions** at the top: one for each fact Gita Mail could not find, for example "Order not found — type the order
@@ -22,12 +35,26 @@ The same email sent to two mailboxes appears once, with both mailboxes.
    question is completed with it. Order numbers, Kalyan numbers, book codes (`6 x 10, 1388 x 2`) and places are looked up
    again when typed.
 2. **Facts**: green chips found, yellow chips missing.
-3. **The reply**: found facts green, missing ones yellow. **Edit text** to change it by hand. **Rewrite properly** (needs
-   an AI key) rewrites it cleanly in the reader's language; you see both side by side and choose. **Send** is possible
+3. **The price table** (new orders and international): each book, quantity, unit price from the book list
+   (read-only), line total and availability (Available / Currently unavailable — never a number of copies). Change a
+   quantity, remove a book, or add one by code or title (Hindi or English): the totals change at once and the reply
+   follows. A quantity the reader did not give is 1 and marked *not stated*. **From the email** goes back to what
+   the reader asked for. **Read codes into the price table** reads an attached order list (Excel, CSV or PDF).
+4. **The reply**: written by Claude from the facts, entirely in Hindi when the reader wrote in Hindi, otherwise in
+   English; found facts green, missing ones yellow; the price table appears where it goes in the email. A request
+   for free books always gets: *"Gita Press does not have a policy of providing books free of charge for
+   distribution. Our books are available at very affordable prices."* (or the Hindi wording). Purchase replies end
+   with the website and Amazon links (Settings → Reply drafts). Claude's text is checked — every fact, question,
+   figure and the table kept, the right language, no quotation wording, no stock counts — and if it fails, the
+   reply built from the records is shown with the reason.
+   **Attach documents** adds standard PDFs (Settings → Documents) as chips; Claude may suggest one, shown as
+   *Claude suggests: + …* — nothing is attached until you choose it. **Additional instructions or content for the
+   reply**: type what Claude should add or do, then **Recompose**; the text stays in the box. **Edit text** to change
+   it by hand. **Send** is possible
    when nothing is yellow: it waits 30 seconds with **Undo**, then sends from the mailbox the email came to, in the same
    thread. **Send later** picks a date and time (it can be cancelled until then). **Preview as sent** shows the email
    with the signature and logo.
-4. **The mail trail**: every email in the thread, newest first — the reader's emails, Gita Press replies (also those
+5. **The mail trail**: every email in the thread, newest first — the reader's emails, Gita Press replies (also those
    just sent from Gita Mail) and internal notes, with their attachments. The email being answered is marked
    **Replying to this**; long emails are folded, and the quoted text of earlier emails can be shown.
 
@@ -38,21 +65,20 @@ email out of the way (automated, internal and supplier mail go there by themselv
 * Order issues: order number, date, amount, status, delivery partner, tracking number and the partner's tracking site.
 * Kalyan: customer number, subscription, last dispatch (issues, date, mode), registered post number with the India Post
   link or "ordinary post has no tracking number"; membership status, last payment and receipt from the current-year file.
-* New orders: each book's availability and count at Gorakhpur (and the nearest branch when the reader's place is known),
-  price from the Suchi, buy links (retail), book value, discount (bulk only), postage, total, bank details.
-* International: availability at Gorakhpur, price, international shipping, bank details with SWIFT.
+* New orders: the price table (book value, discount for bulk only, postage, amount to pay), each book Available or
+  Currently unavailable at Gorakhpur (main and retail stock), "also available at our X branch" when the reader's city
+  has a branch with the book, the ordering links and bank details.
+* International: the price table, international shipping, bank details with SWIFT.
 
 **Criticality.** Each group or sub-tag starts at a level (Settings → Emails); waiting longer than the reply target
 (working days) makes it High, longer than twice the target Critical. Money taken but books not received is Critical.
 
-## Bulk orders and quotes
+## Bulk orders
 
-Every New order — bulk email has a request with a **stage**: Request received → In preparation → Quote sent →
-Confirmed → Payment received → Dispatched → Closed. The tab lists them with search, stage filters and sorting.
-In the email, the **quote builder** takes book codes (or a set code such as CB003) and quantities — or **Read codes for
-the quote** from an attached Excel, CSV or PDF order list — and shows prices, discount, postage and total.
-**Make quote PDF and attach** creates a bilingual quotation with the bank details and payment QR, attaches it to the reply
-and moves the request to In preparation; sending the reply moves it to Quote sent.
+Every New order — bulk email has a request with a **stage**: Request received → In preparation → Prices sent →
+Confirmed → Payment received → Dispatched → Closed (the stage is also at the top of its price table). The tab lists them
+with search, stage filters and sorting. Sending a reply with the price table moves it to Prices sent. Gita Press does
+not send quotations: prices go in the price table inside the email.
 
 ## Customer database (Kalyan)
 
@@ -127,10 +153,23 @@ Book list (Suchi: the PDF or the Excel version; check summary first) · Book lin
   Press logo beside it, and the address, phone and email of the reader's branch (or the head office) with the website;
   a preview shows a sent reply in each language. In any email, **Preview as sent** shows the reply exactly as the reader
   will see it.
-* **AI** (admins): Gemini, Claude, rules only, or as in .env; the model for each (the basic one first: Gemini 3.5
-  Flash-Lite, Claude Haiku 5.5); the API keys, stored encrypted and never shown again; **Test the key and model**.
-  Changes apply at once, without a restart. Settings → AI takes priority over .env.
-  **Email is analysed only by the AI.** Until the AI has analysed an email (no AI set up yet, a paused quota, an error)
+* **Reply drafts and signature** also holds the **ordering links** (website and Amazon) added to every purchase reply.
+* **Documents**: Payment information, Branch details, Discount structure, Book list with prices, and any other PDF:
+  upload, replace, rename, view, delete. They are kept in the database, so the desktop and the cloud server work alike.
+* **AI** (admins): Claude, rules only, or as in .env; the model for **reading and sorting emails** (Claude Haiku 5.5)
+  and for **writing replies** (Claude Sonnet 5.5); the API key, stored encrypted and never shown again; **Test the
+  key and model**. Changes apply at once, without a restart. Settings → AI takes priority over .env
+  (ANTHROPIC_API_KEY, ANTHROPIC_MODEL, ANTHROPIC_DRAFT_MODEL).
+* **Skills & Knowledge**: what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
+  reply rules, tone and greeting, order problems, Kalyan, free books, bulk orders); *knowledge* is what Gita Press
+  knows (policies, branches, payment, shipping, Kalyan, links, corrections from Needs review). Everything starts
+  pre-filled. Branches, bank details, postage, discount, Kalyan prices, links and corrections are linked to Master
+  data and Settings: read-only here and always current. Switch any entry on or off, **Edit** it (each change is a
+  version — who and when — and **Versions** can restore an earlier one), or **Enhance with Claude**: Claude proposes a
+  change shown line by line, and nothing changes until you **Approve**. Every email Claude reads and every reply it
+  writes uses the entries that are on. The fixed rules (exact free-books wording, no quotations, no stock counts,
+  prices only from the book list) are also checked in the program, so editing a skill cannot switch them off.
+  **Email is analysed only by Claude.** Until the AI has analysed an email (no AI set up yet, a paused quota, an error)
   it is not shown in Emails at all (no tab, count or question); it appears in its group with a drafted reply once
   analysed. The rules engine is used only if you choose **Rules only** (or
   .env says AI_PROVIDER=heuristic). Analysis made earlier by the rules engine was removed and those emails wait for the

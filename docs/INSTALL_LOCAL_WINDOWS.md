@@ -10,7 +10,7 @@ everything on this computer, and is opened at **http://localhost:8888**. About 2
   password you give the `postgres` user.
 * **Git for Windows**: https://git-scm.com/download/win (to download and update the code).
 * The Google Client ID and secret, and the service account key, from [GOOGLE_WORKSPACE_SETUP.md](GOOGLE_WORKSPACE_SETUP.md).
-* Optional: an AI key (`ANTHROPIC_API_KEY`) for "Rewrite properly" and better analysis. Without it everything else works.
+* A Claude key (`ANTHROPIC_API_KEY`, from console.anthropic.com), here or later in Settings → AI. Claude reads, sorts and answers every email; without a key emails wait until it is added. To check it against the acceptance tests, in PowerShell: `$env:LIVE_TEST_DATABASE_URL="postgres://gita:<password>@localhost/gitamail_live"; npm run test:live` (it uses its own database, never your real one).
 
 ## Install
 
@@ -31,7 +31,7 @@ everything on this computer, and is opened at **http://localhost:8888**. About 2
    * installs the packages, builds the app and creates the tables,
    * makes Gita Mail start whenever you sign in to Windows (Task Scheduler: "Gita Mail"),
    * schedules a nightly backup at 21:00 into the `backups` folder (kept 30 days).
-3. Open `.env` in Notepad and add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and (optional) `ANTHROPIC_API_KEY`.
+3. Open `.env` in Notepad and add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `ANTHROPIC_API_KEY` (Claude).
    Then restart: Task Scheduler → **Gita Mail** → End, then Run (or sign out and in).
 4. Open **http://localhost:8888**, sign in, go to **Settings → Mailboxes**, upload the service account key and add
    booksales@, manager@, retailsales@, mumbai@ and kalyan@gitapress.org.

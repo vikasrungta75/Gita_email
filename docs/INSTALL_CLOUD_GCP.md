@@ -38,7 +38,7 @@ It prints the IP address at the end.
    sudo certbot --nginx -d mail.gitapress.org --redirect -m you@gitapress.org --agree-tos -n
    ```
 3. **Settings**: `sudo nano /opt/gitamail/.env` → add `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (redirect URIs for your
-   domain, see [GOOGLE_WORKSPACE_SETUP.md](GOOGLE_WORKSPACE_SETUP.md)) and optional `ANTHROPIC_API_KEY`; then
+   domain, see [GOOGLE_WORKSPACE_SETUP.md](GOOGLE_WORKSPACE_SETUP.md)) and `ANTHROPIC_API_KEY` (Claude; or add it later in Settings → AI); then
    `sudo systemctl restart gitamail`.
 4. Open `https://mail.gitapress.org`, sign in, add the mailboxes, set up the AI in **Settings → AI**, and upload the
    data (same as steps 4–6 of the desktop guide).

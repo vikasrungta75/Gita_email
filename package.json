@@ -2,7 +2,7 @@
   "name": "gita-mail",
   "version": "1.0.0",
   "private": true,
-  "description": "Gita Mail — email replies, master data and Kalyan customers for Gita Press, Gorakhpur",
+  "description": "Gita Mail \u2014 email replies, master data and Kalyan customers for Gita Press, Gorakhpur",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,7 +16,8 @@
     "create-admin": "tsx scripts/create-admin.ts",
     "check": "tsx scripts/check.ts",
     "keys": "tsx scripts/keys.ts",
-    "test": "tsx scripts/test-pipeline.ts && tsx scripts/test-rebuild.ts"
+    "test": "tsx scripts/test-pipeline.ts && tsx scripts/test-rebuild.ts",
+    "test:live": "tsx scripts/test-live.ts"
   },
   "engines": {
     "node": ">=20"
