@@ -63,7 +63,7 @@ export const DEFAULTS = {
 		international: '',
 		// postage abroad: India Post air parcel tariff (Master data → India Post tariff) + GST; packing added to the books' weight
 		intlGstPct: 18,
-		packingGrams: 0,
+		packingGrams: 200,
 		note: 'Postage within India by book value before discount. Above ₹1,000 postage is free.',
 	} as Freight,
 	kalyan_prices: { prices: { '1Y': null, FY: null, LM: null }, note: 'Kalyan subscription prices used in replies to new subscription requests.' } as KalyanPrices,
@@ -129,7 +129,7 @@ export function validate(key: MasterKey, input: any): any {
 		const freeAbove = input.freeAbove === null || input.freeAbove === '' || input.freeAbove === undefined ? null : num(input.freeAbove, 'Free postage above');
 		const gst = input.intlGstPct === undefined || input.intlGstPct === '' ? 18 : num(input.intlGstPct, 'GST on postage abroad');
 		if (gst > 50) throw new HttpError(400, 'GST on postage abroad looks wrong (over 50%)');
-		const packing = input.packingGrams === undefined || input.packingGrams === '' ? 0 : num(input.packingGrams, 'Packing weight');
+		const packing = input.packingGrams === undefined || input.packingGrams === '' ? 200 : num(input.packingGrams, 'Packing weight');
 		return { slabs, freeAbove, international: text(input.international, 400), note: text(input.note, 400), intlGstPct: gst, packingGrams: Math.round(packing) };
 	}
 	const prices: Record<string, number | null> = {};

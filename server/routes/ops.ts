@@ -65,7 +65,7 @@ export function registerOps(r: Router) {
 				list: await q<any>(`select code, name, weight_g from book_titles where org_id=$1 and weight_g is not null order by (substring(code from '^[0-9]+'))::int nulls last limit 200`, [orgId]),
 			},
 			tariff: { countries: (await one<any>(`select count(*)::int n from intl_postage where org_id=$1 and service='air_parcel'`, [orgId])).n, updated: (await one<any>(`select max(updated_at) as d from intl_postage where org_id=$1`, [orgId])).d },
-			abroad: { gstPct: f.intlGstPct ?? 18, packingGrams: f.packingGrams ?? 0 },
+			abroad: { gstPct: f.intlGstPct ?? 18, packingGrams: f.packingGrams ?? 200 },
 			sizes: await sizesView(orgId),
 			asins: await one<any>(`select count(*)::int as n, count(distinct code)::int as codes, count(*) filter (where source='book links')::int as from_links from asin_codes where org_id=$1`, [orgId]),
 		};

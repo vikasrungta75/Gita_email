@@ -169,7 +169,7 @@ Sets, prices and postage (below).
   pack it is listed under (389 ASINs from the Amazon master playbook plus those in Book links; upload the ASIN master
   to add more). Amazon seller SKUs (GITAPRESS_1112_D, 695_pack of 5_PK_5, 1964,1965,1969) are read the same way.
 * **India Post postage abroad**: the international air parcel tariff for 219 countries (first 250 g, each further
-  250 g), with a calculator. 18% GST is added (Freight charges → GST %), plus the packing weight you set there. A parcel
+  250 g), with a calculator. 18% GST is added (Freight charges → GST %), plus the packing weight set there (200 g per parcel unless changed). A parcel
   is at most 20 kg, so a heavier order goes as several parcels. The country is taken from the email when the reader
   names one (USA, UK, Dubai, Canada …); otherwise the reply asks for it. When any weight comes from the book sizes, the
   reply gives the postage and the total as **about** the amount, "estimated from the book sizes, confirmed at

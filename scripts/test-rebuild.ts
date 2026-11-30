@@ -270,9 +270,9 @@ await enrichPending(orgId, Date.now() + 60_000);
 const it2 = await get(cIntl.id);
 assert.equal(it2.completeness, 100, `postage worked out: ${JSON.stringify(it2.open_questions)}`);
 const intlOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
-// 2 × 450 g = 900 g to the USA: 955 + 3 × 175 = 1,480 + 18% GST = 1,746.40
-assert.match(intlOut.text, /India Post air parcel to United States of America \(0\.9 kg, incl\. 18% GST\)\s+1,746\.40/, intlOut.text);
-assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,646\.40/, 'books 900 + postage');
+// 2 × 450 g + 200 g packing = 1,100 g to the USA: 955 + 4 × 175 = 1,655 + 18% GST = 1,952.90
+assert.match(intlOut.text, /India Post air parcel to United States of America \(1\.1 kg, incl\. 18% GST\)\s+1,952\.90/, intlOut.text);
+assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,852\.90/, 'books 900 + postage');
 // the parcel weight can be answered on the email instead
 await q(`update conversations set answers = answers || '{"parcel_weight":"2.1 kg"}'::jsonb where id=$1`, [cIntl.id]);
 await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
@@ -1016,12 +1016,12 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	await q("update book_titles set weight_g=null where org_id=$1 and code='9901'", [orgId]);
 	const pt = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
 	assert.equal(pt.lines[0].weight, 1200); assert.equal(pt.lines[0].weightFrom, 'size');
-	assert.equal(pt.abroad!.grams, 2400); assert.equal(pt.abroad!.estimated, true);
+	assert.equal(pt.abroad!.grams, 2600); assert.equal(pt.abroad!.estimated, true);
 	// a book's own weight comes first and is not an estimate
 	await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
 	const pk = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
-	assert.equal(pk.abroad!.grams, 900); assert.equal(pk.abroad!.estimated, false);
-	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,646\.40/);
+	assert.equal(pk.abroad!.grams, 1100, 'the books and 200 g of packing'); assert.equal(pk.abroad!.estimated, false);
+	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,852\.90/);
 	assert.match(tableText(pt, true), /लगभग/, 'the estimate in Hindi');
 	// staff can give the weighed parcel on the email; clearing it goes back to the estimate
 	const cAbroad = await send('kiran.rb@example.com', 'Kiran', 'Books to Canada', 'I live in Toronto, Canada. Please send code 9901 x 2. What is the postage?');

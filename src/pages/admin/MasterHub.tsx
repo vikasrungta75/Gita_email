@@ -166,7 +166,7 @@ function Freight({ data }: { data: any }) {
 				<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
 				<div className="grid g-2">
 					<div className="field"><label>GST on postage abroad (%)</label><input className="input" type="number" disabled={!m} value={f.intlGstPct ?? 18} onChange={(e) => setF({ ...f, intlGstPct: e.target.value })} /><span className="hint">Added to the India Post air parcel rate in replies abroad.</span></div>
-					<div className="field"><label>Packing weight per parcel (g)</label><input className="input" type="number" disabled={!m} value={f.packingGrams ?? 0} onChange={(e) => setF({ ...f, packingGrams: e.target.value })} /><span className="hint">Added to the books' weight before the postage is worked out.</span></div>
+					<div className="field"><label>Packing weight per parcel (g)</label><input className="input" type="number" disabled={!m} value={f.packingGrams ?? 200} onChange={(e) => setF({ ...f, packingGrams: e.target.value })} /><span className="hint">Added to the books' weight before the postage is worked out.</span></div>
 				</div>
 				<div className="xs faint">Postage abroad is worked out from the India Post tariff and the book weights: Master data → Sets, prices and postage.</div>
 			</div>
