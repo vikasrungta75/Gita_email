@@ -171,7 +171,7 @@ export async function sendDraft(ctx: any, user: SessionUser, id: number, edits: 
 	// the signature block: the Gita Press logo beside the signature, with the address of the reader's branch (or the head office)
 	const out = await outgoingFor(user.orgId, d.conversation_id, body);
 	const attachments: { contentType: string; base64: string; filename: string }[] = [];
-	// standard documents chosen for this reply (Settings → Documents)
+	// standard documents chosen for this reply (Master data → Documents)
 	attachments.push(...await documentFiles(user.orgId, d.attachments || []));
 	try {
 		const res = await gmailSendReply(mb, {

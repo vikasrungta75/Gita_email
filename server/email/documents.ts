@@ -1,6 +1,6 @@
 /**
  * Standard documents staff can attach to a reply: Payment information, Branch details, Discount structure, Book
- * list with prices, and any other PDF uploaded in Settings → Documents. Stored in the database (so the desktop and
+ * list with prices, and any other PDF uploaded in Master data → Documents. Stored in the database (so the desktop and
  * the cloud server need no shared folder). Claude may suggest one for a reply; staff choose what is attached.
  */
 import { one, q } from '../db';

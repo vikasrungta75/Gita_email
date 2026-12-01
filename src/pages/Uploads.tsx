@@ -182,7 +182,7 @@ function BookSlot({ can }: { can: boolean }) {
 	});
 	return (
 		<Card title="Book list · when it changes" accent={COLORS.teal}
-			sub={<>Code, English name, Language, Hindi title, Other names (separate with ;), gitapress.org Website Link, Amazon Website Link. Rows are updated by code; nothing is deleted. <Link to="/admin/settings?tab=master&sub=books">Open the book list</Link></>}>
+			sub={<>Code, English name, Language, Hindi title, Other names (separate with ;), gitapress.org Website Link, Amazon Website Link. Rows are updated by code; nothing is deleted. <Link to="/admin/master?sub=books">Open the book list</Link></>}>
 			{can ? <>
 				<input ref={ref} type="file" accept=".xlsx,.csv" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) check.mutate(f); e.target.value = ''; }} />
 				<button className="btn primary" disabled={check.isPending} onClick={() => ref.current?.click()}><MdUploadFile /> {check.isPending ? 'Checking…' : 'Choose file'}</button>

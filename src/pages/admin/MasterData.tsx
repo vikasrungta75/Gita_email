@@ -1,3 +1,4 @@
+import { WideTable } from '../../components/WideTable';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,6 +40,15 @@ export default function MasterData() {
 
 const COLS: [string, string][] = [['code', 'Code'], ['name', 'English name'], ['language', 'Language'], ['hindi', 'Hindi title'], ['size', 'Size'], ['pages', 'Pages'], ['carton', 'Per carton'], ['price', 'Price'], ['gitapress', 'gitapress.org'], ['amazon', 'Amazon'], ['status', 'Status']];
 
+/** A figure in a one-line strip; selecting it filters the list. */
+function StatTile({ n, l, on, warn }: { n: number; l: string; on?: () => void; warn?: boolean }) {
+	return (
+		<button type="button" className={`stat-tile ${warn && n ? 'warn' : ''}`} onClick={on} disabled={!on} title={on ? `Show: ${l.toLowerCase()}` : undefined}>
+			<b>{num(n || 0)}</b><span>{l}</span>
+		</button>
+	);
+}
+
 export function Books() {
 	const { can } = useAuth();
 	const manager = can('manager');
@@ -67,21 +77,22 @@ export function Books() {
 	return (
 		<>
 			<Card className="mb-16" title="Books (combined)" accent={COLORS.teal}
-				sub={<>One row per book code, joining the book list (Suchi: size, pages, books per carton, price, editions, sets) and the book links file (English name, Hindi title, gitapress.org and Amazon links). Every reply and price table uses this record. Edit any row; a price, size, pages or carton edited here is kept when the next Suchi is uploaded. A code that first appears in a stock file is added automatically and marked "Needs details".</>}
+				sub="The book list and the links file joined, one row per code. Select a figure to see those books; select a row to edit it." 
 				actions={<div className="row gap-8">
 					{manager && <button className="btn sm primary" onClick={() => setEdit({ code: '', name: '', language: 'Hindi', _new: true })}><MdAdd /> Add a book</button>}
 					<button className="btn sm" onClick={async () => save(await (await get(`/master/books${qs({ ...f, format: 'xlsx' })}`)).blob(), 'gitamail-book-list.xlsx')}><MdDownload /> Excel</button>
 					<button className="btn sm" onClick={async () => { const w = window.open('', '_blank'); const r = await get(`/master/books${qs({ ...f, format: 'print' })}`); if (w) { w.document.write(await r.text()); w.document.close(); } }}><MdPrint /> PDF</button>
 				</div>}>
-				<div className="row wrap gap-16 small">
-					<span><b>{num(t.books)}</b> books</span><span><b>{num(t.in_both)}</b> in both files</span>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'only_in_suchi' })}>{num(flagN('only_in_suchi'))} only in the Suchi</button>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'only_in_links' })}>{num(flagN('only_in_links'))} only in the links file</button>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'no_price' })}>{num(flagN('no_price'))} without a price</button>
-					<button className="btn ghost sm" onClick={() => setF({ status: 'needs_details' })}><span className="badge amber">{num(t.needs_details)}</span> need details</button>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'no_amazon_link' })}>{num(flagN('no_amazon_link'))} without an Amazon link</button>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'no_gitapress_link' })}>{num(flagN('no_gitapress_link'))} without a gitapress.org link</button>
-					<button className="btn ghost sm" onClick={() => setF({ missing: 'no_hindi_title' })}>{num(flagN('no_hindi_title'))} without a Hindi title</button>
+				<div className="stat-strip">
+					<StatTile n={t.books} l="Books" />
+					<StatTile n={t.in_both} l="In both" on={() => setF({ source: 'both' })} />
+					<StatTile n={flagN('only_in_suchi')} l="Only Suchi" on={() => setF({ missing: 'only_in_suchi' })} />
+					<StatTile n={flagN('only_in_links')} l="Only links" on={() => setF({ missing: 'only_in_links' })} />
+					<StatTile n={flagN('no_price')} l="No price" warn on={() => setF({ missing: 'no_price' })} />
+					<StatTile n={t.needs_details} l="Need details" warn on={() => setF({ status: 'needs_details' })} />
+					<StatTile n={flagN('no_amazon_link')} l="No Amazon" on={() => setF({ missing: 'no_amazon_link' })} />
+					<StatTile n={flagN('no_gitapress_link')} l="No website" on={() => setF({ missing: 'no_gitapress_link' })} />
+					<StatTile n={flagN('no_hindi_title')} l="No Hindi" on={() => setF({ missing: 'no_hindi_title' })} />
 				</div>
 			</Card>
 			<div className="filter-strip wrap mb-16">
@@ -106,7 +117,7 @@ export function Books() {
 			<Card flush>
 				{isLoading ? <Loader /> : !data?.rows?.length ? <Empty text="No books match." /> : (
 					<>
-						<div className="table-wrap"><table className="table">
+						<WideTable style={{ maxHeight: '70vh', overflow: 'auto' }}><table className="table sticky">
 							<thead><tr>{COLS.map(([k, l]) => <Th key={k} k={k} l={l} />)}<th /></tr></thead>
 							<tbody>{data.rows.map((b: any) => (
 								<tr key={b.code} className={manager ? 'click' : ''} onClick={() => manager && setEdit(b)}>
@@ -125,7 +136,7 @@ export function Books() {
 										: <><button className="btn ghost icon sm" title="Edit" aria-label="Edit" onClick={() => setEdit(b)}><MdEdit /></button>
 											<button className="btn ghost icon sm" title="Remove (can be restored)" aria-label="Remove" onClick={() => confirm(`Remove ${b.code} ${b.name} from the book list? Its stock and history stay, and it can be restored.`) && remove.mutate(b.code)}><MdDelete /></button></>)}</td>
 								</tr>))}</tbody>
-						</table></div>
+						</table></WideTable>
 						<div className="row-between" style={{ padding: '10px 20px' }}>
 							<span className="small faint">{num(data.rows.length)} of {num(data.total)} shown{isFetching ? ' · updating' : ''}</span>
 							{data.rows.length < data.total && <button className="btn sm" onClick={() => setLimit(limit + 200)}>Show 200 more</button>}

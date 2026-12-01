@@ -3,8 +3,10 @@ import type { ReactNode } from 'react';
 import { Empty, Segmented } from './ui';
 import { num } from '../lib/purposes';
 
-export const KpiRow = ({ children, min = 170 }: { children: ReactNode; min?: number }) => (
-	<div className="grid" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>{children}</div>
+/** A row of figures. `line` keeps them on one line, compact (a slim scroll when the screen is too narrow). */
+export const KpiRow = ({ children, min = 170, line }: { children: ReactNode; min?: number; line?: boolean }) => (
+	line ? <div className="kpi-line">{children}</div>
+		: <div className="grid" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(${min}px, 1fr))` }}>{children}</div>
 );
 
 export interface BarRow { k: string; n: number; sub?: ReactNode; extra?: ReactNode[]; on?: () => void }

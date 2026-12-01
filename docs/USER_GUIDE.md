@@ -183,15 +183,22 @@ Sets, prices and postage (below).
 
 ## Settings
 
-Settings has a menu on the left in two sections. **Replies**: what Claude knows and writes. **System**: how Gita
-Mail runs. Each page shows its title and what it is for. On a page with settings to save (Organisation, Signature
-and links), a bar appears at the bottom while there are unsaved changes, with **Save settings** and **Discard**.
-Master data has its own page, with the same kind of menu: **Books and prices** (Books (combined), Book list (Suchi),
-Book links, Sets, prices and postage), **Charges and payment** (Discount details, Freight charges, Bank details) and
-**Places and lists** (Locations, Others).
+Settings has a menu on the left in two sections. **Replies**: how replies are written and when they are due.
+**System**: how Gita Mail runs. Each page shows its title, what it is for, and **See also** links to related pages.
+Type in **Find in settings** to find a page by what it does (e.g. "delete", "bank", "postage"); Enter opens the
+first match. Counts beside a page show what is waiting (open questions, mailboxes with errors). Settings and
+Master data open the page you used last. On a page with settings to save (Organisation, Signature and links), a bar
+appears at the bottom while there are unsaved changes, with **Save settings** and **Discard**.
+
+**Skills & Knowledge** and **Documents** are now in **Master data** (Settings lists them under "Moved to Master
+data", and old links still open them there). Master data has the same kind of menu: **Skills and documents**
+(Skills & Knowledge, Documents), **Books and prices** (Books (combined), Book list (Suchi), Book links, Sets, prices
+and postage), **Charges and payment** (Discount details, Freight charges, Bank details) and **Places and lists**
+(Locations, Others). The figures on the book list, the links and Books (combined) sit on one line; select one to see
+those books. A wide table has a small **Columns** slider above it (with arrows) to move across its columns.
 
 **Replies**
-* **Skills & Knowledge**: what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
+* **Skills & Knowledge** (Master data): what Claude follows. *Skills* are instructions with *applies when* (sorting emails into tabs,
   reply rules, tone and greeting, order problems, Kalyan, free books, bulk orders, and the **Gita Press operations
   playbook**, used for every email: sets and combos, prices from the price change log, availability, India Post
   postage abroad, Amazon and vendor mail); *knowledge* is what Gita Press knows (policies, branches, payment,
@@ -216,7 +223,7 @@ Book links, Sets, prices and postage), **Charges and payment** (Discount details
   Press logo beside it, and the address, phone and email of the reader's branch (or the head office) with the website;
   a preview shows a sent reply in each language; the **ordering links** (website and Amazon) added to every purchase
   reply. In any email, **Preview as sent** shows the reply exactly as the reader will see it.
-* **Documents**: Payment information, Branch details, Discount structure, Book list with prices, and any other PDF:
+* **Documents** (Master data): Payment information, Branch details, Discount structure, Book list with prices, and any other PDF:
   upload, replace, rename, view, delete. They are kept in the database, so the desktop and the cloud server work alike.
   The four standard ones are **made by Gita Mail from Master data** in the Gita Press style (logo, heading in Hindi and
   English, head office address, page numbers, the date): bank details with the UPI QR; the head office and every
@@ -243,7 +250,8 @@ Book links, Sets, prices and postage), **Charges and payment** (Discount details
 * **Mailboxes**: connect and reconnect Gmail and Outlook mailboxes.
 * **Reading mail**: sync window (30/60/90 days) and interval; the Kalyan year start; the Kalyan columns kept.
 * **Users and access**: who can sign in and what they can see.
-* **Status and start again** (admin): system status, AI usage, **Re-analyse email** (run Claude again over the last
+* **Email actions**: everything you can run on the email in one place — **Read mail now**, **Analyse the waiting
+  emails**, **Learn from sent replies**, **Make the documents**, **Re-analyse email** (run Claude again over the last
   few days), the analysis queue, and:
   * **Start again with Skills & Knowledge**: first learns from all the replies Gita Press sent, then deletes every
     email from Gita Mail (they stay in Gmail) and reads the mailboxes again, so every email is analysed and answered
@@ -252,6 +260,7 @@ Book links, Sets, prices and postage), **Charges and payment** (Discount details
   * **Delete emails**: deletes emails from Gita Mail only (they stay in Gmail), in two parts: **emails analysed by the
     AI**, **emails not analysed by the AI**, or both. A backup is taken first. Optionally the mailboxes are read again
     so the deleted emails come back and are analysed by the AI afresh. Nothing else is deleted.
+* **System status**: whether the AI, mailboxes, sending and alerts are working, and the AI used this month.
 * **Audit log**: who changed what and when.
 
 Removed in this version: *Reasons for contacting* (the groups and sub-tags replace them), the *Auto-send* placeholder

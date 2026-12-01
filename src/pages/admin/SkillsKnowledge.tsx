@@ -1,5 +1,5 @@
 /**
- * Settings → Skills & Knowledge. Skills tell Claude how to do something (sort emails, write replies, answer order
+ * Master data → Skills & Knowledge. Skills tell Claude how to do something (sort emails, write replies, answer order
  * problems …), with "applies when". Knowledge is what Gita Press knows (policies, branches, payment, shipping,
  * Kalyan, links, corrections). Pre-filled from the rules that were in the code; entries linked to Master data and
  * Settings are read-only here and always current. Switch on/off, edit (every change is a version you can restore),

@@ -69,14 +69,14 @@ function HowItWorks({ go }: { go: (s: Section) => void }) {
 					<li><b>Read.</b> New mail is collected from every connected mailbox every few minutes; threads are rebuilt across mailboxes and duplicates removed. The original email is kept as it was sent (tables, Hindi, attachments).</li>
 					<li><b>Sort.</b> Claude reads each email and puts it in a tab: Order status / tracking, Book order issues, Kalyan, New order — bulk, New order — retail / price enquiry, International, Vendor / business, or Others. It also reads the language, the books and quantities asked for, the reader's name and place, and order, tracking and Kalyan numbers. Emails it is not sure about go to <b>Needs review</b>. <a onClick={() => go('categories')} href="#categories">See the tabs</a>.</li>
 					<li><b>Look up.</b> Gita Mail finds the facts in the records: orders and tracking, Kalyan customers, prices (price change log, then the Suchi), availability at Gorakhpur, sets and combos, postage within India or by India Post abroad, bank details and ordering links.</li>
-					<li><b>Write.</b> Claude writes the reply from those facts in the reader's language, following Settings → Replies → Skills & Knowledge. Prices go in a table in the email. Anything only the team can know is shown in yellow, and Send stays disabled until it is filled in.</li>
+					<li><b>Write.</b> Claude writes the reply from those facts in the reader's language, following Master data → Skills & Knowledge. Prices go in a table in the email. Anything only the team can know is shown in yellow, and Send stays disabled until it is filled in.</li>
 					<li><b>Send.</b> A person checks the reply, adds documents if needed, and presses Send (30 seconds to undo). It goes from the mailbox the reader wrote to, in the same thread. Nothing is ever sent automatically.</li>
 					<li><b>Learn.</b> Every week Claude reads the replies Gita Press sent and the changes staff made, and improves the skills and knowledge.</li>
 				</ol>
 				<h3>Making replies better</h3>
 				<ul>
 					<li>Correct the tab of an email in Needs review: the correction becomes an example for similar emails.</li>
-					<li>Edit or add skills and knowledge in Settings → Replies → Skills & Knowledge, or use <b>Enhance with Claude</b>.</li>
+					<li>Edit or add skills and knowledge in Master data → Skills & Knowledge, or use <b>Enhance with Claude</b>.</li>
 					<li>Keep Master data current: the Suchi, the price change log, sets and combos, book weights, branches, bank, discount and postage.</li>
 					<li>Answer a yellow question once for all emails as a standing answer (Settings → Replies → Questions and standing answers).</li>
 				</ul>

@@ -2787,3 +2787,44 @@ a { color: var(--pink-dark); }
 	.tab-n { background: var(--pink-soft); color: var(--pink-dark); }
 }
 .table.email-table th, .table.email-table td { padding-left: 10px; padding-right: 10px; }
+
+/* ── Figures on one line (book list, links) ──────────────────────────────────── */
+.kpi-line { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(96px, 1fr); gap: 10px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px;
+	.kpi { padding: 10px 12px 9px; min-width: 0;
+		.kpi-label { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; svg { font-size: 15px; } }
+		.kpi-value { font-size: 21px; margin-top: 3px; white-space: nowrap; }
+		.kpi-foot { font-size: 11px; margin-top: 2px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; } } }
+
+/* Books (combined): one strip of figures; select one to filter */
+.stat-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(84px, 1fr); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; scrollbar-width: thin; background: #fff; }
+.stat-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px 12px; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; min-width: 0; color: var(--text);
+	& + & { border-left: 1px solid var(--border-2); }
+	b { font-family: var(--font-head); font-size: 18px; font-weight: 800; line-height: 1.15; }
+	span { font-size: 11px; color: var(--text-3); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+	&:hover:not(:disabled) { background: var(--pink-soft); }
+	&:disabled { cursor: default; }
+	&.warn b { color: var(--pink-dark); } }
+
+/* ── The slider above a wide table ───────────────────────────────────────────── */
+.wide-slider { display: flex; align-items: center; gap: 6px; padding: 6px 12px; background: var(--bg, #F6F1E9); border-bottom: 1px solid var(--border-2); border-radius: 12px 12px 0 0;
+	input[type='range'] { flex: 1; max-width: 360px; height: 4px; accent-color: var(--pink); cursor: ew-resize; } }
+.table-wrap { scrollbar-color: rgba(var(--pink-rgb), 0.45) transparent;
+	&::-webkit-scrollbar { height: 10px; width: 10px; }
+	&::-webkit-scrollbar-thumb { background: rgba(var(--pink-rgb), 0.35); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+	&::-webkit-scrollbar-thumb:hover { background: rgba(var(--pink-rgb), 0.6); background-clip: padding-box; } }
+
+/* ── Email actions ───────────────────────────────────────────────────────────── */
+.action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.action-tile { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: #fff;
+	.action-icon { flex: none; display: inline-flex; width: 36px; height: 36px; border-radius: 10px; align-items: center; justify-content: center; background: var(--pink-soft); color: var(--pink-dark); font-size: 20px; }
+	.action-body { flex: 1; min-width: 0; b { font-size: 14px; } p { margin: 2px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.35; } }
+	.btn { flex: none; }
+	&.locked { opacity: 0.6; } }
+
+/* page menu: find box, and "see also" under the page title */
+.side-nav-find { display: flex; align-items: center; gap: 6px; margin: 0 2px 2px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg, #F6F1E9); color: var(--text-3);
+	input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: 13px; color: var(--text); }
+	button { border: 0; background: transparent; color: var(--text-3); cursor: pointer; display: inline-flex; padding: 0; }
+	&:focus-within { border-color: var(--pink); box-shadow: 0 0 0 3px rgba(var(--pink-rgb), 0.12); } }
+.side-related { margin-top: 6px; font-size: 12px; color: var(--text-3); a, .link-btn { font-size: 12px; font-weight: 600; color: var(--pink-dark); } }
+@media (max-width: 900px) { .side-nav-find { display: none; } }

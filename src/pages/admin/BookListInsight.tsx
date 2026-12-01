@@ -28,14 +28,14 @@ export function SuchiDashboard({ toData }: { toData: ToData }) {
 	if (!k.titles) return <Card><Empty text='No book list yet. Upload the Suchi PDF or Excel under "Upload and history".' /></Card>;
 	return (
 		<div className="col gap-16">
-			<KpiRow>
+			<KpiRow line>
 				<Kpi label="Titles" value={num(k.titles)} icon={<MdLibraryBooks />} accent={COLORS.blue} foot={`${num(k.sets)} sets`} onClick={() => toData({})} />
 				<Kpi label="Best sellers" value={num(k.best)} icon={<MdStar />} accent={COLORS.amber} foot={pct(k.best, k.titles)} onClick={() => toData({ 'f.best_seller': 'true' })} />
 				<Kpi label="Typical price" value={inr(k.median_price)} accent={COLORS.green} foot={`average ${inr(Math.round(k.avg_price))}`} />
-				<Kpi label="In stock at Gorakhpur" value={num(k.in_stock)} accent={COLORS.teal} foot={`${pct(k.in_stock, k.titles)} of titles (main and retail)`} onClick={() => toData({ 'min.gkp_stock': '1' })} />
+				<Kpi label="In stock" value={num(k.in_stock)} accent={COLORS.teal} foot={`${pct(k.in_stock, k.titles)} at Gorakhpur`} onClick={() => toData({ 'min.gkp_stock': '1' })} />
 				<Kpi label="Not in stock" value={num(k.out_of_stock)} icon={<MdWarningAmber />} accent={COLORS.red} foot={`${num(k.best_out)} best sellers · ${num(k.in_making)} being made`} onClick={() => toData({ 'max.gkp_stock': '0' })} />
-				<Kpi label="With an online link" value={pct(k.with_link, k.titles)} icon={<MdLink />} accent={COLORS.purple} foot={`${num(k.titles - k.with_link)} without`} />
-				<Kpi label="Only in the links file" value={num(k.only_links)} accent={COLORS.general} foot={`${num(k.no_hindi)} titles without a Hindi title`} />
+				<Kpi label="With a link" value={pct(k.with_link, k.titles)} icon={<MdLink />} accent={COLORS.purple} foot={`${num(k.titles - k.with_link)} without`} />
+				<Kpi label="Only in links file" value={num(k.only_links)} accent={COLORS.general} foot={`${num(k.no_hindi)} titles without a Hindi title`} />
 			</KpiRow>
 			<div className="grid g-2">
 				<Card title="By size" flush><BarList head="Titles" extraHeads={['In stock', 'Average price']} rows={data.bySize.map((r: any) => ({ k: r.k, n: r.n, extra: [pct(r.in_stock, r.n), inr(Math.round(r.avg_price))], on: () => toData({ 'f.size': r.k === 'Not stated' ? '(blank)' : r.k }) }))} /></Card>
@@ -60,13 +60,13 @@ export function LinksDashboard({ toData }: { toData: ToData }) {
 	if (!k.titles) return <Card><Empty text='No book links yet. Upload the links file under "Upload and history".' /></Card>;
 	return (
 		<div className="col gap-16">
-			<KpiRow>
+			<KpiRow line>
 				<Kpi label="Books" value={num(k.titles)} icon={<MdLibraryBooks />} accent={COLORS.blue} onClick={() => toData({})} />
-				<Kpi label="gitapress.org link" value={pct(k.gitapress, k.titles)} icon={<MdLink />} accent={COLORS.teal} foot={num(k.gitapress)} />
+				<Kpi label="Website link" value={pct(k.gitapress, k.titles)} icon={<MdLink />} accent={COLORS.teal} foot={num(k.gitapress)} />
 				<Kpi label="Amazon link" value={pct(k.amazon, k.titles)} icon={<MdLink />} accent={COLORS.amber} foot={num(k.amazon)} />
 				<Kpi label="Both links" value={num(k.both)} accent={COLORS.green} onClick={() => toData({ 'f.coverage': 'Both' })} />
 				<Kpi label="No link" value={num(k.none)} icon={<MdWarningAmber />} accent={COLORS.red} onClick={() => toData({ 'f.coverage': 'No link' })} />
-				<Kpi label="Suchi titles with no link" value={num(k.suchi_no_link)} accent={COLORS.general} foot={`${num(k.suchi_only)} Suchi titles not in this file`} />
+				<Kpi label="Suchi, no link" value={num(k.suchi_no_link)} accent={COLORS.general} foot={`${num(k.suchi_only)} Suchi titles not in this file`} />
 			</KpiRow>
 			<div className="grid g-2">
 				<Card title="Coverage" flush>

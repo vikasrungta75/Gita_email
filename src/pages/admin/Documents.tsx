@@ -1,5 +1,5 @@
 /**
- * Settings → Documents: the standard PDFs staff can attach to a reply (Payment information, Branch details,
+ * Master data → Documents: the standard PDFs staff can attach to a reply (Payment information, Branch details,
  * Discount structure, Book list with prices, and any others). Upload, replace, rename, view and delete.
  */
 import { useRef, useState } from 'react';

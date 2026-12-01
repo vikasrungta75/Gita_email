@@ -1,4 +1,4 @@
-/** Settings → Skills & Knowledge: list, create, edit, switch on/off, versions and restore, Enhance with Claude. */
+/** Master data → Skills & Knowledge: list, create, edit, switch on/off, versions and restore, Enhance with Claude. */
 import { HttpError, type Router } from '../http';
 import { requireRole } from '../auth';
 import { audit } from '../audit';

@@ -992,6 +992,13 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	await q(`delete from book_sets where org_id=$1 and set_code in ('CB990','CB991','CB992')`, [orgId]);
 }
 
+// ── counts beside the Settings and Master data menus ──
+{
+	const nb = await call('GET', '/api/nav/badges');
+	assert.equal(nb.status, 200);
+	for (const k of ['kbProposals', 'openQuestions', 'mailboxErrors', 'docsMissing']) assert.equal(typeof nb.data[k], 'number', `${k} is a count`);
+}
+
 // ── book sizes and weights: a range per size, a book placed in it by pages; postage abroad as an estimate ──
 {
 	const { estimateGrams, SIZE_DEFAULTS } = await import('../server/master/sizeWeights');
@@ -1101,7 +1108,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	}
 }
 
-// ── Settings → Skills & Knowledge: pre-filled, on/off, versions, restore, Enhance with Claude; every call uses them ──
+// ── Master data → Skills & Knowledge: pre-filled, on/off, versions, restore, Enhance with Claude; every call uses them ──
 {
 	const envBefore = { p: process.env.AI_PROVIDER, a: process.env.ANTHROPIC_API_KEY };
 	const realFetch = globalThis.fetch;
