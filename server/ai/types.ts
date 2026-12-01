@@ -123,7 +123,7 @@ export interface ThreadInput {
 	stockInfo?: string;
 	/** corrections staff made in Needs review, as examples */
 	examples?: string;
-	/** names of the standard documents that can be attached to a reply (Settings → Documents) */
+	/** names of the standard documents that can be attached to a reply (Master data → Documents) */
 	documents?: string[];
 }
 

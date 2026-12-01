@@ -90,7 +90,7 @@ export default function App() {
 				<Route path="/uploads" element={<Navigate to="/stock?tab=uploads" replace />} />
 				<Route path="/admin/customers" element={<Navigate to="/kalyan-customers" replace />} />
 				<Route path="/inventory" element={<Navigate to="/stock" replace />} />
-				<Route path="/admin/processing" element={<SettingsRedirect tab="status" />} />
+				<Route path="/admin/processing" element={<SettingsRedirect tab="actions" />} />
 				<Route path="/admin/audit" element={<SettingsRedirect tab="audit" />} />
 				<Route path="*" element={<Navigate to="/emails" replace />} />
 			</Route>

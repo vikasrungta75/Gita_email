@@ -691,7 +691,7 @@ export function StockUploads({ part }: { part: 'stock' | 'settings' }) {
 			</div>}
 			{part === 'settings' && <div className="grid g-2 mb-16">
 				<Card title="Uploads and book list" sub="Stock, orders and Kalyan files are uploaded on the Uploads page. Hindi titles, links and prices are kept in the book list.">
-					<div className="row wrap gap-8"><Link className="btn primary" to="/uploads"><MdUploadFile /> Uploads</Link><Link className="btn" to="/admin/settings?tab=master&sub=books">Book list</Link></div>
+					<div className="row wrap gap-8"><Link className="btn primary" to="/uploads"><MdUploadFile /> Uploads</Link><Link className="btn" to="/admin/master?sub=books">Book list</Link></div>
 				</Card>
 				<Card title="Replenishment settings" sub="Used for Running low, Replenishment, Range and Slow movers.">
 					<div className="grid g-2">

@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Navigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdCheckCircle, MdErrorOutline, MdRefresh, MdSave, MdPsychology, MdDraw, MdDescription, MdQuestionAnswer, MdTimer, MdSmartToy, MdBusiness, MdInbox, MdMarkEmailRead, MdPeople, MdMonitorHeart, MdHistory } from 'react-icons/md';
+import { MdCheckCircle, MdErrorOutline, MdRefresh, MdSave, MdPlayCircle, MdSync, MdAutorenew, MdRestartAlt, MdPsychology, MdDraw, MdDescription, MdQuestionAnswer, MdTimer, MdSmartToy, MdBusiness, MdInbox, MdMarkEmailRead, MdPeople, MdMonitorHeart, MdHistory } from 'react-icons/md';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Card, Loader, Modal, PageHead, Segmented, Switch } from '../../components/ui';
-import { SideNav, SideNavLayout } from '../../components/SideNav';
+import { SideNav, SideNavLayout, lastPage } from '../../components/SideNav';
 import { EmailRules, PendingQuestions, DeleteEmailsCard } from './EmailSettings';
 import Mailboxes from './Mailboxes';
 import Users from './Users';
@@ -70,28 +70,29 @@ function ReanalyseCard() {
 }
 
 type Role = 'viewer' | 'analyst' | 'manager' | 'admin';
-type Tab = { v: string; l: string; min: Role; icon: ReactNode; hint: string; about: string };
-/** Two sections: what shapes the replies, and how the system runs. */
+type Tab = { v: string; l: string; min: Role; icon: ReactNode; hint: string; about: string; keywords?: string; related?: [string, string][] };
+/** Two sections: what shapes the replies, and how the system runs. Skills & Knowledge and Documents are in Master data. */
 const SECTIONS: { v: 'replies' | 'system'; l: string; d: string; tabs: Tab[] }[] = [
-	{ v: 'replies', l: 'Replies', d: 'What Claude knows and writes', tabs: [
-		{ v: 'kb', l: 'Skills & Knowledge', min: 'analyst', icon: <MdPsychology />, hint: 'What Claude follows and knows', about: 'Every skill and fact Claude uses to read and answer email, with versions, approvals and learning from sent replies.' },
-		{ v: 'replies', l: 'Signature and links', min: 'manager', icon: <MdDraw />, hint: 'Signature, logo, ordering links', about: 'How every reply ends: the signature in English and Hindi, the logo, the branch details and the ordering links.' },
-		{ v: 'documents', l: 'Documents', min: 'analyst', icon: <MdDescription />, hint: 'PDFs to attach', about: 'Payment information, branch details, discount and postage, and the book list, made from Master data in the Gita Press style, plus any PDF you upload.' },
-		{ v: 'questions', l: 'Questions', min: 'analyst', icon: <MdQuestionAnswer />, hint: 'Open questions, standing answers', about: 'What replies are still waiting for, answered once for every email, and the standing answers in use.' },
-		{ v: 'targets', l: 'Reply targets', min: 'analyst', icon: <MdTimer />, hint: 'How fast each kind is due', about: 'The starting level of each tab and how many working days a reply may wait before it becomes High or Critical.' },
-		{ v: 'ai', l: 'AI', min: 'admin', icon: <MdSmartToy />, hint: 'Claude models and key', about: 'The Claude models for reading and for writing, the API key and the analysis queue.' },
+	{ v: 'replies', l: 'Replies', d: 'How replies are written and when they are due', tabs: [
+		{ v: 'replies', l: 'Signature and links', min: 'manager', icon: <MdDraw />, hint: 'Signature, logo, ordering links', keywords: 'drafts drafting hindi english amazon website footer', about: 'How every reply ends: the signature in English and Hindi, the logo, the branch details and the ordering links.', related: [['Skills & Knowledge', '/admin/master?sub=kb'], ['Documents', '/admin/master?sub=documents']] },
+		{ v: 'questions', l: 'Questions', min: 'analyst', icon: <MdQuestionAnswer />, hint: 'Open questions, standing answers', keywords: 'pending completeness answers yellow', about: 'What replies are still waiting for, answered once for every email, and the standing answers in use.', related: [['Emails with open questions', '/emails?tab=open_questions']] },
+		{ v: 'targets', l: 'Reply targets', min: 'analyst', icon: <MdTimer />, hint: 'How fast each kind is due', keywords: 'sla criticality critical high medium low days', about: 'The starting level of each tab and how many working days a reply may wait before it becomes High or Critical.' },
+		{ v: 'ai', l: 'AI', min: 'admin', icon: <MdSmartToy />, hint: 'Claude models and key', keywords: 'claude haiku sonnet api key model', about: 'The Claude models for reading and for writing, the API key and the analysis queue.', related: [['Email actions', '/admin/settings?tab=actions']] },
 	] },
 	{ v: 'system', l: 'System', d: 'How Gita Mail runs', tabs: [
-		{ v: 'general', l: 'Organisation', min: 'manager', icon: <MdBusiness />, hint: 'Name, domains, data protection', about: 'The organisation, your staff email domains, reading and analysis, and data protection.' },
-		{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst', icon: <MdInbox />, hint: 'Gmail and Outlook', about: 'The mailboxes Gita Mail reads, and their connection.' },
-		{ v: 'mail', l: 'Reading mail', min: 'analyst', icon: <MdMarkEmailRead />, hint: 'Sync window, Kalyan year', about: 'How far back and how often mail is read, and the Kalyan year and columns kept.' },
-		{ v: 'users', l: 'Users and access', min: 'manager', icon: <MdPeople />, hint: 'Who can sign in', about: 'Who can sign in and what each person can see and change.' },
-		{ v: 'status', l: 'Status and start again', min: 'analyst', icon: <MdMonitorHeart />, hint: 'Health, re-analyse, start again', about: 'Whether everything is working, re-analysing recent email, and starting again with Skills & Knowledge.' },
-		{ v: 'audit', l: 'Audit log', min: 'admin', icon: <MdHistory />, hint: 'Who changed what', about: 'Every change, with who made it and when.' },
+		{ v: 'actions', l: 'Email actions', min: 'analyst', icon: <MdPlayCircle />, hint: 'Read, analyse, re-analyse, learn, delete', keywords: 'sync reanalyse re-analyse delete start again restart learn documents queue processing', about: 'Everything you can run on the email in one place: read mail now, analyse what is waiting, re-analyse recent email, learn from sent replies, make the documents, start again, or delete emails.', related: [['System status', '/admin/settings?tab=status'], ['Mailboxes', '/admin/settings?tab=mailboxes']] },
+		{ v: 'general', l: 'Organisation', min: 'manager', icon: <MdBusiness />, hint: 'Name, domains, data protection', keywords: 'redact privacy retention sla newsletters history', about: 'The organisation, your staff email domains, reading and analysis, and data protection.' },
+		{ v: 'mailboxes', l: 'Mailboxes', min: 'analyst', icon: <MdInbox />, hint: 'Gmail and Outlook', keywords: 'connect google outlook microsoft', about: 'The mailboxes Gita Mail reads, and their connection.' },
+		{ v: 'mail', l: 'Reading mail', min: 'analyst', icon: <MdMarkEmailRead />, hint: 'Sync window, Kalyan year', keywords: 'sync interval days kalyan columns', about: 'How far back and how often mail is read, and the Kalyan year and columns kept.' },
+		{ v: 'users', l: 'Users and access', min: 'manager', icon: <MdPeople />, hint: 'Who can sign in', keywords: 'roles admin manager analyst viewer password', about: 'Who can sign in and what each person can see and change.' },
+		{ v: 'status', l: 'System status', min: 'analyst', icon: <MdMonitorHeart />, hint: 'Is everything working', keywords: 'health ai usage tokens schedule', about: 'Whether the AI, mailboxes, sending and alerts are working, and the AI used this month.', related: [['Email actions', '/admin/settings?tab=actions']] },
+		{ v: 'audit', l: 'Audit log', min: 'admin', icon: <MdHistory />, hint: 'Who changed what', keywords: 'history changes', about: 'Every change, with who made it and when.' },
 	] },
 ];
 // old tab names → where they are now
-const MOVED: Record<string, string> = { emails: 'targets', reasons: 'kb', autosend: 'replies' };
+const MOVED: Record<string, string> = { emails: 'targets', autosend: 'replies' };
+// pages now in Master data
+const TO_MASTER: Record<string, string> = { kb: 'kb', reasons: 'kb', documents: 'documents', master: 'books', addresses: 'locations' };
 
 /** Old addresses (/admin/mailboxes …) open the matching tab, keeping any message in the address. */
 export function SettingsRedirect({ tab, sub }: { tab: string; sub?: string }) {
@@ -106,37 +107,84 @@ export function SettingsRedirect({ tab, sub }: { tab: string; sub?: string }) {
 export default function Settings() {
 	const { can } = useAuth();
 	const [sp, setSp] = useSearchParams();
-	// master data has its own page now (Admin → Master data)
-	if (['master', 'addresses'].includes(sp.get('tab') || '')) return <Navigate to={`/admin/master?sub=${sp.get('tab') === 'addresses' ? 'locations' : sp.get('sub') || 'books'}`} replace />;
+	const nav = useNavigate();
+	const badges = useQuery({ queryKey: ['nav-badges'], queryFn: () => api('/nav/badges'), refetchInterval: 60_000 }).data;
+	const askedRaw = sp.get('tab') || '';
+	// Skills & Knowledge, Documents and the master data have their own page now (Master data)
+	if (TO_MASTER[askedRaw]) return <Navigate to={`/admin/master?sub=${askedRaw === 'master' ? sp.get('sub') || 'books' : TO_MASTER[askedRaw]}`} replace />;
 	const sections = SECTIONS.map((x) => ({ ...x, tabs: x.tabs.filter((t) => can(t.min)) })).filter((x) => x.tabs.length);
 	const all = sections.flatMap((x) => x.tabs);
-	const asked = MOVED[sp.get('tab') || ''] || sp.get('tab');
+	const asked = MOVED[askedRaw] || askedRaw || lastPage.get('settings');
 	const cur = all.find((t) => t.v === asked) || all[0];
 	if (!cur) return null;
 	const tab = cur.v;
+	const badge = (v: string) => (v === 'questions' && badges?.openQuestions ? badges.openQuestions : v === 'mailboxes' && badges?.mailboxErrors ? <span title="Mailboxes with errors">{badges.mailboxErrors} !</span> : null);
+	const go = (v: string) => { if (v.startsWith('_')) { nav(`/admin/master?sub=${v.slice(1)}`); return; } lastPage.set('settings', v); setSp({ tab: v }, { replace: true }); };
 	return (
 		<>
-			<PageHead kw="Settings" sub="Replies: what Claude knows and writes. System: how Gita Mail runs. Books, prices, sets, postage, branches and bank details are in Master data." />
+			<PageHead kw="Settings" sub="Replies: how replies are written and when they are due. System: how Gita Mail runs. Skills & Knowledge, Documents, books, prices, sets, postage, branches and bank details are in Master data." />
 			<SideNavLayout
-				nav={<SideNav label="Settings" value={tab} onChange={(v) => setSp({ tab: v }, { replace: true })}
-					groups={sections.map((x) => ({ title: x.l, hint: x.d, items: x.tabs.map(({ v, l, icon, hint }) => ({ v, l, icon, hint })) }))} />}
-				title={cur.l} hint={cur.about}>
+				nav={<SideNav label="Settings" value={tab} onChange={go}
+					groups={[...sections.map((x) => ({ title: x.l, hint: x.d, items: x.tabs.map(({ v, l, icon, hint, keywords }) => ({ v, l, icon, hint, keywords, badge: badge(v) })) })),
+						{ title: 'Moved to Master data', hint: 'Open them there', items: [
+							{ v: '_kb', l: 'Skills & Knowledge', icon: <MdPsychology />, hint: 'Master data → Skills & Knowledge', keywords: 'skills knowledge learning claude', badge: badges?.kbProposals ? badges.kbProposals : null },
+							{ v: '_documents', l: 'Documents', icon: <MdDescription />, hint: 'Master data → Documents', keywords: 'pdf attach' },
+						] }]}
+				/>}
+				title={cur.l} hint={cur.about}
+				related={cur.related?.length ? <>See also {cur.related.map(([l, to], i) => <span key={to}>{i ? ' · ' : ''}<Link to={to}>{l}</Link></span>)}</> : null}>
 				<div className="settings-tab">
 					{tab === 'general' && <OrgSettings part="general" />}
 					{tab === 'replies' && <OrgSettings part="replies" />}
-					{tab === 'documents' && <Documents />}
 					{tab === 'ai' && <AiSettings />}
-					{tab === 'kb' && <SkillsKnowledge />}
 					{tab === 'targets' && <EmailRules part="targets" />}
 					{tab === 'mail' && <EmailRules part="mail" />}
 					{tab === 'questions' && <PendingQuestions />}
 					{tab === 'mailboxes' && <Mailboxes />}
 					{tab === 'users' && <Users />}
-					{tab === 'status' && <div className="col gap-16"><SystemStatus />{can('admin') && <ReanalyseCard />}<Processing />{can('admin') && <DeleteEmailsCard />}</div>}
+					{tab === 'actions' && <EmailActions />}
+					{tab === 'status' && <SystemStatus />}
 					{tab === 'audit' && <Audit />}
 				</div>
 			</SideNavLayout>
 		</>
+	);
+}
+
+/** One place for everything you can run on the email. */
+function EmailActions() {
+	const { can } = useAuth();
+	const toast = useToast();
+	const qc = useQueryClient();
+	const done = (msg: (r: any) => string) => ({ onSuccess: (r: any) => { qc.invalidateQueries(); toast(msg(r)); }, onError: (e: any) => toast(e.message, 'error') });
+	const sync = useMutation({ mutationFn: () => api('/emails/sync', { body: {} }), ...done(() => 'Reading mail now. New emails appear in a few minutes.') });
+	const waiting = useMutation({ mutationFn: () => api('/settings/ai/reanalyse', { body: {} }), ...done((r) => `${r.queued} threads queued for Claude; they are analysed in the background`) });
+	const learn = useMutation({ mutationFn: () => api('/kb/learning/run', { body: { days: 30 } }), ...done(() => 'Learning from the replies sent in the last month. What is learned shows in Skills & Knowledge.') });
+	const docs = useMutation({ mutationFn: () => api('/documents/generate', { body: {} }), ...done(() => 'The documents are being made again from Master data.') });
+	const Action = ({ icon, title, text, button, run, pending, min, to }: { icon: ReactNode; title: string; text: string; button: string; run?: () => void; pending?: boolean; min: Role; to?: string }) => (
+		<div className={`action-tile ${can(min) ? '' : 'locked'}`}>
+			<div className="action-icon">{icon}</div>
+			<div className="action-body"><b>{title}</b><p>{text}</p></div>
+			{to ? <button className="btn sm" onClick={() => document.getElementById(to.slice(1))?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{button}</button>
+				: <button className="btn sm primary" disabled={!can(min) || pending} title={can(min) ? '' : `Needs the ${min} role`} onClick={run}>{pending ? 'Working…' : button}</button>}
+		</div>
+	);
+	return (
+		<div className="col gap-16">
+			<Card title="Run now" accent={COLORS.saffron} sub="Each runs in the background; you can keep working. Nothing is ever sent to a reader by these actions.">
+				<div className="action-grid">
+					<Action icon={<MdSync />} title="Read mail now" text="Fetch new email from every connected mailbox." button="Read mail" run={() => sync.mutate()} pending={sync.isPending} min="manager" />
+					<Action icon={<MdAutorenew />} title="Analyse the waiting emails" text="Send emails not yet analysed by Claude to Claude now." button="Analyse now" run={() => waiting.mutate()} pending={waiting.isPending} min="admin" />
+					<Action icon={<MdPsychology />} title="Learn from sent replies" text="Improve Skills & Knowledge from the replies sent in the last month." button="Learn now" run={() => learn.mutate()} pending={learn.isPending} min="manager" />
+					<Action icon={<MdDescription />} title="Make the documents" text="Make the four standard PDFs again from Master data." button="Make all" run={() => docs.mutate()} pending={docs.isPending} min="manager" />
+					<Action icon={<MdRefresh />} title="Re-analyse recent email" text="Run Claude again over the last few days of email." button="Choose days" to="#reanalyse" min="admin" />
+					<Action icon={<MdRestartAlt />} title="Start again or delete" text="Learn, delete emails from Gita Mail and read them again afresh." button="Open" to="#delete-emails" min="admin" />
+				</div>
+			</Card>
+			{can('admin') && <div id="reanalyse"><ReanalyseCard /></div>}
+			<Processing />
+			{can('admin') && <div id="delete-emails"><DeleteEmailsCard /></div>}
+		</div>
 	);
 }
 
@@ -225,7 +273,7 @@ function OrgSettings({ part }: { part: 'general' | 'replies' }) {
 			<Card title="Drafting replies" accent={COLORS.amber}
 				sub="A complete reply is drafted for every email waiting on an answer. It stays in Gita Mail until someone presses Send.">
 				<Switch checked={form.autoDrafts} onChange={(v) => admin && set({ autoDrafts: v })} label="Draft a reply for every email that needs one" />
-				<div className="xs faint mt-8">Facts and instructions for replies are kept in <a href="/admin/settings?tab=kb">Skills & Knowledge</a>; prices, stock, sets, postage, branches and bank details come from <a href="/admin/master">Master data</a>.</div>
+				<div className="xs faint mt-8">Facts and instructions for replies are kept in <a href="/admin/master?sub=kb">Skills & Knowledge</a>; prices, stock, sets, postage, branches and bank details come from <a href="/admin/master">Master data</a>.</div>
 			</Card>
 			<SignatureCard form={form} set={set} admin={admin} />
 		</div>,

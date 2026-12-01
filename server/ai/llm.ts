@@ -78,7 +78,7 @@ ${taxonomyForPrompt()}
 - gita: the Gita Press category and extraction. ${categories.replace(/\n/g, '\n  ')}
 - purposes: list every reason the external party contacted Gita Press in this thread, from: ${purposesForPrompt()}. Kalyan is one purpose whatever the Kalyan matter. Use international whenever the reader is outside India. Empty list for internal, automated and supplier threads.`;
 
-/** The analysis instructions: the categories skill (Settings → Skills & Knowledge) and the active skills and knowledge. */
+/** The analysis instructions: the categories skill (Master data → Skills & Knowledge) and the active skills and knowledge. */
 async function analysisSystem(orgName: string, orgId: number): Promise<string> {
 	const categories = (await activeSkill(orgId, 'categories')) || CATEGORY_DEFINITIONS;
 	const kb = await knowledgeForPrompt(orgId, { purpose: 'analysis' });

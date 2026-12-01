@@ -7,8 +7,10 @@ import OpsData from './OpsData';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MdDownload, MdSave, MdUploadFile, MdMenuBook, MdLink, MdLibraryBooks, MdLayers, MdPercent, MdLocalShipping, MdAccountBalance, MdPlace, MdTune } from 'react-icons/md';
-import { SideNav, SideNavLayout } from '../../components/SideNav';
+import { MdDownload, MdSave, MdUploadFile, MdMenuBook, MdLink, MdLibraryBooks, MdLayers, MdPercent, MdLocalShipping, MdAccountBalance, MdPlace, MdTune, MdPsychology, MdDescription } from 'react-icons/md';
+import { SideNav, SideNavLayout, lastPage } from '../../components/SideNav';
+import SkillsKnowledge from './SkillsKnowledge';
+import Documents from './Documents';
 import { api } from '../../api/client';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -23,37 +25,48 @@ import DataTable from '../../components/DataTable';
 import { ViewSwitch } from '../../components/dash';
 import { LinksDashboard, SuchiDashboard } from './BookListInsight';
 
-type Sub = 'locations' | 'others' | 'bank' | 'discount' | 'freight' | 'suchi' | 'links' | 'books' | 'ops';
-const GROUPS: { title: string; hint: string; items: { v: Sub; l: string; icon: JSX.Element; hint: string; about: string }[] }[] = [
+type Sub = 'kb' | 'documents' | 'locations' | 'others' | 'bank' | 'discount' | 'freight' | 'suchi' | 'links' | 'books' | 'ops';
+type Item = { v: Sub; l: string; icon: JSX.Element; hint: string; about: string; keywords?: string; related?: [string, Sub][] };
+const GROUPS: { title: string; hint: string; items: Item[] }[] = [
+	{ title: 'Skills and documents', hint: 'What Claude follows, what replies attach', items: [
+		{ v: 'kb', l: 'Skills & Knowledge', icon: <MdPsychology />, hint: 'What Claude follows and knows', keywords: 'skills knowledge learning learned playbook amazon claude rules enhance versions', about: 'Every skill and fact Claude uses to read and answer email, with versions, approvals and learning from sent replies. Live entries come from the other pages here.', related: [['Sets, prices and postage', 'ops'], ['Documents', 'documents']] },
+		{ v: 'documents', l: 'Documents', icon: <MdDescription />, hint: 'PDFs to attach to replies', keywords: 'pdf attach payment branches discount booklist', about: 'Payment information, branch details, discount and postage, and the book list, made from the pages here in the Gita Press style, plus any PDF you upload.', related: [['Bank details', 'bank'], ['Locations', 'locations'], ['Discount details', 'discount'], ['Books (combined)', 'books']] },
+	] },
 	{ title: 'Books and prices', hint: 'What a price table is built from', items: [
-		{ v: 'books', l: 'Books (combined)', icon: <MdLibraryBooks />, hint: 'One row per code, editable', about: 'Every book code with its titles, size, pages, carton, price and links. A price or size edited here is kept when the next Suchi is uploaded.' },
-		{ v: 'suchi', l: 'Book list (Suchi)', icon: <MdMenuBook />, hint: 'Upload the Suchi PDF or Excel', about: 'The Gita Press book list: titles, sizes, pages, books per carton and prices, with a dashboard and upload history.' },
-		{ v: 'links', l: 'Book links', icon: <MdLink />, hint: 'gitapress.org and Amazon', about: 'The website and Amazon links for each book, used in replies and to read Amazon links in email.' },
-		{ v: 'ops', l: 'Sets, prices and postage', icon: <MdLayers />, hint: 'Sets, price log, weights, India Post', about: 'Sets and combos, the price change log, book sizes and weights, Amazon ASINs and the India Post tariff for postage abroad.' },
+		{ v: 'books', l: 'Books (combined)', icon: <MdLibraryBooks />, hint: 'One row per code, editable', keywords: 'titles hindi price size pages carton', about: 'Every book code with its titles, size, pages, carton, price and links. A price or size edited here is kept when the next Suchi is uploaded.', related: [['Book list (Suchi)', 'suchi'], ['Book links', 'links']] },
+		{ v: 'suchi', l: 'Book list (Suchi)', icon: <MdMenuBook />, hint: 'Upload the Suchi PDF or Excel', keywords: 'suchi catalogue best sellers stock', about: 'The Gita Press book list: titles, sizes, pages, books per carton and prices, with a dashboard and upload history.', related: [['Books (combined)', 'books']] },
+		{ v: 'links', l: 'Book links', icon: <MdLink />, hint: 'gitapress.org and Amazon', keywords: 'amazon website url', about: 'The website and Amazon links for each book, used in replies and to read Amazon links in email.', related: [['Books (combined)', 'books']] },
+		{ v: 'ops', l: 'Sets, prices and postage', icon: <MdLayers />, hint: 'Sets, price log, weights, India Post', keywords: 'combo set price change log weight size india post postage abroad asin tariff', about: 'Sets and combos, the price change log, book sizes and weights, Amazon ASINs and the India Post tariff for postage abroad.', related: [['Freight charges', 'freight']] },
 	] },
 	{ title: 'Charges and payment', hint: 'Discount, postage, bank', items: [
-		{ v: 'discount', l: 'Discount details', icon: <MdPercent />, hint: 'Bulk-order slabs', about: 'The discount on bulk orders by book value. Used in bulk replies and the discount PDF.' },
-		{ v: 'freight', l: 'Freight charges', icon: <MdLocalShipping />, hint: 'Postage in India, GST, packing', about: 'Postage within India by book value, and the GST and packing weight for postage abroad.' },
-		{ v: 'bank', l: 'Bank details', icon: <MdAccountBalance />, hint: 'Account, IFSC, SWIFT, UPI QR', about: 'The account readers pay into, with the UPI QR code. Only admins can change it, and every change is kept.' },
+		{ v: 'discount', l: 'Discount details', icon: <MdPercent />, hint: 'Bulk-order slabs', keywords: 'bulk discount slab', about: 'The discount on bulk orders by book value. Used in bulk replies and the discount PDF.', related: [['Documents', 'documents']] },
+		{ v: 'freight', l: 'Freight charges', icon: <MdLocalShipping />, hint: 'Postage in India, GST, packing', keywords: 'postage shipping gst packing', about: 'Postage within India by book value, and the GST and packing weight for postage abroad.', related: [['Sets, prices and postage', 'ops']] },
+		{ v: 'bank', l: 'Bank details', icon: <MdAccountBalance />, hint: 'Account, IFSC, SWIFT, UPI QR', keywords: 'bank payment upi qr ifsc swift account', about: 'The account readers pay into, with the UPI QR code. Only admins can change it, and every change is kept.', related: [['Documents', 'documents']] },
 	] },
 	{ title: 'Places and lists', hint: 'Branches and reference lists', items: [
-		{ v: 'locations', l: 'Locations', icon: <MdPlace />, hint: 'Head office and branches', about: 'The head office and every branch, in English and Hindi, used to name the reader\'s nearest branch.' },
-		{ v: 'others', l: 'Others', icon: <MdTune />, hint: 'Kalyan prices, couriers, statuses', about: 'Kalyan subscription prices, delivery partners and tracking sites, dispatch modes, order statuses and state spellings.' },
+		{ v: 'locations', l: 'Locations', icon: <MdPlace />, hint: 'Head office and branches', keywords: 'branch address phone city', about: 'The head office and every branch, in English and Hindi, used to name the reader\'s nearest branch.', related: [['Documents', 'documents']] },
+		{ v: 'others', l: 'Others', icon: <MdTune />, hint: 'Kalyan prices, couriers, statuses', keywords: 'kalyan subscription courier tracking dispatch status state', about: 'Kalyan subscription prices, delivery partners and tracking sites, dispatch modes, order statuses and state spellings.' },
 	] },
 ];
 const ALL = GROUPS.flatMap((g) => g.items);
 
 export default function MasterHub() {
 	const [sp, setSp] = useSearchParams();
-	const cur = ALL.find((s) => s.v === sp.get('sub')) || ALL[0];
+	const cur = ALL.find((s) => s.v === (sp.get('sub') || lastPage.get('master'))) || ALL.find((s) => s.v === 'books')!;
 	const sub = cur.v;
 	const { data } = useQuery({ queryKey: ['master-values'], queryFn: () => api('/master/values') });
+	const badges = useQuery({ queryKey: ['nav-badges'], queryFn: () => api('/nav/badges'), refetchInterval: 60_000 }).data;
+	const go = (v: Sub) => { lastPage.set('master', v); const n = new URLSearchParams(); n.set('sub', v); setSp(n, { replace: true }); };
+	const badge = (v: Sub) => (v === 'kb' && badges?.kbProposals ? <span title="Changes waiting for approval">{badges.kbProposals}</span> : v === 'documents' && badges?.docsMissing ? <span title="Documents without a PDF">{badges.docsMissing}</span> : null);
 	return (
 		<>
-			<PageHead kw="Master" rest="data" sub="What changes rarely and every reply depends on. Changes are kept with who made them and when." />
+			<PageHead kw="Master" rest="data" sub="What changes rarely and every reply depends on: what Claude follows and knows, the documents, books, prices, charges and branches. Changes are kept with who made them and when." />
 			<SideNavLayout title={cur.l} hint={cur.about}
-				nav={<SideNav label="Master data" value={sub} onChange={(v) => { const n = new URLSearchParams(); n.set('sub', v); setSp(n, { replace: true }); }}
-					groups={GROUPS.map((g) => ({ title: g.title, hint: g.hint, items: g.items.map(({ v, l, icon, hint }) => ({ v, l, icon, hint })) }))} />}>
+				related={cur.related?.length ? <>See also {cur.related.map(([l, v], i) => <span key={v}>{i ? ' · ' : ''}<button type="button" className="link-btn" onClick={() => go(v)}>{l}</button></span>)}</> : null}
+				nav={<SideNav label="Master data" value={sub} onChange={go}
+					groups={GROUPS.map((g) => ({ title: g.title, hint: g.hint, items: g.items.map(({ v, l, icon, hint, keywords }) => ({ v, l, icon, hint, keywords, badge: badge(v) })) }))} />}>
+			{sub === 'kb' && <SkillsKnowledge />}
+			{sub === 'documents' && <Documents />}
 			{sub === 'locations' && <Addresses />}
 			{sub === 'others' && <><KalyanPrices data={data} /><div className="mt-16"><Mappings /></div></>}
 			{sub === 'bank' && <Bank data={data} />}

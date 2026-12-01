@@ -21,7 +21,7 @@ export const GITA_SUBTAGS: Record<string, string[]> = {
 /** Bump to have Claude read every unanswered email again (they stay visible meanwhile). */
 export const ANALYSIS_VERSION = 2;
 
-/** The rules for each category, in the words staff can edit later (Settings → Skills & Knowledge). */
+/** The rules for each category, in the words staff can edit later (Master data → Skills & Knowledge). */
 export const CATEGORY_DEFINITIONS = `Categories (pick exactly one):
 - order_status: the reader asks where an order they already placed is, when it will be dispatched or arrive, or for its tracking number or status. Not a new order, even if the word "order" appears. Not damage or non-receipt after the expected time (that is order_issues).
 - order_issues: a problem with an order already placed. sub_tag not_received (not delivered after the expected time), damaged_wrong (damaged, torn, wrong book, wrong language, missing pages), payment_refund (money deducted but no order, refund asked, double payment), cancellation (wants to cancel), others.

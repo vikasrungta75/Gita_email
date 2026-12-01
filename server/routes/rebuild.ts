@@ -449,7 +449,7 @@ Rules:
 		await audit(ctx, 'bulk.updated', 'bulk_request', Number(ctx.params.id), b);
 		return { success: true };
 	});
-	// ── Standard documents (Settings → Documents) and the documents attached to a reply ──
+	// ── Standard documents (Master data → Documents) and the documents attached to a reply ──
 	r.get('/api/documents', async (ctx) => {
 		// the four standard documents are made from Master data the first time (nobody has uploaded a PDF yet)
 		await generateMissing(ctx.user!.orgId).catch((e) => console.error('[documents]', e.message));

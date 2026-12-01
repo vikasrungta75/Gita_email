@@ -1,14 +1,14 @@
 /**
  * Learning from sent replies: Claude reads the replies Gita Press actually sent (from Gita Mail, or typed by staff in
  * Gmail) next to the emails they answered, and the changes staff made to Gita Mail's drafts before sending, and
- * improves Settings → Skills & Knowledge so the next replies are better.
+ * improves Master data → Skills & Knowledge so the next replies are better.
  *
  * For each tab it keeps one learned skill ("How Gita Press answers: <tab>") and a few learned knowledge entries.
  * Learned entries are written straight away as new versions (they can be switched off, edited or restored like any
  * entry). Changes to entries Gita Mail pre-filled or staff wrote are only proposed, and a person approves or rejects
  * each. With "apply automatically" off, learned changes are proposed too.
  *
- * Runs weekly (day and hour in Settings → Skills & Knowledge, India time) over the past week, or on demand over any
+ * Runs weekly (day and hour in Master data → Skills & Knowledge, India time) over the past week, or on demand over any
  * period. Personal details (email addresses, phone numbers, order and tracking numbers, PIN codes) are kept out of
  * what is learned, and figures for prices, bank details and postage stay in Master data.
  */

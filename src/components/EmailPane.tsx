@@ -414,7 +414,7 @@ function ClaudeReading({ c, groups, subTags, analyst, onReviewed }: { c: any; gr
 	);
 }
 
-/** Standard documents (Settings → Documents) attached to this reply: a checklist, the chosen ones as removable chips,
+/** Standard documents (Master data → Documents) attached to this reply: a checklist, the chosen ones as removable chips,
  * and Claude's suggestions, which are added only when someone clicks them. */
 function AttachDocs({ emailId, chosen, suggested, onDone }: { emailId: number; chosen: any[]; suggested: { id: number; name: string }[]; onDone: () => void }) {
 	const toast = useToast();
@@ -432,11 +432,11 @@ function AttachDocs({ emailId, chosen, suggested, onDone }: { emailId: number; c
 					{open && (
 						<div className="attach-pop" role="listbox" aria-multiselectable="true">
 							{!docs.data ? <Loader small /> : docs.data.map((d: any) => (
-								<label key={d.id} className={`attach-opt ${d.has_file ? '' : 'disabled'}`} title={d.has_file ? d.filename : 'No PDF yet: upload one in Settings → Documents'}>
+								<label key={d.id} className={`attach-opt ${d.has_file ? '' : 'disabled'}`} title={d.has_file ? d.filename : 'No PDF yet: upload one in Master data → Documents'}>
 									<input type="checkbox" disabled={!d.has_file || save.isPending} checked={ids.includes(Number(d.id))} onChange={() => toggle(Number(d.id))} /> {d.name}{!d.has_file && <span className="xs faint"> · no PDF yet</span>}
 								</label>
 							))}
-							<div className="xs faint" style={{ padding: '6px 8px' }}>Manage in Settings → Documents</div>
+							<div className="xs faint" style={{ padding: '6px 8px' }}>Manage in Master data → Documents</div>
 						</div>
 					)}
 				</div>

@@ -65,7 +65,7 @@ export async function composeDraft(conversationId: number, opts: { instructions?
 	const freeBooks = d.primary_group === 'retail_order' && (d.sub_tags || []).includes('free_books');
 	const emails = await q<any>(`select from_name, from_address, sent_at, subject, body_clean, body_text from emails where conversation_id=$1 and direction='inbound' and not is_duplicate order by sent_at desc limit 3`, [conversationId]);
 	const pt = facts.includes(PRICE_TOKEN) ? await conversationTable(conversationId) : null;
-	// the reply rules as edited in Settings → Skills & Knowledge (the fixed rules are still checked below)
+	// the reply rules as edited in Master data → Skills & Knowledge (the fixed rules are still checked below)
 	const rules = (await activeSkill(d.corg, 'reply_rules')) || REPLY_RULES;
 	const system = `You write email replies for ${org.name} (Gita Press, Gorakhpur), the not-for-profit publisher of Hindu religious books and Kalyan magazine. Readers are devotees and booksellers; write with warmth and respect, simply and briefly.
 You are given the reader's email and a reply that Gita Mail has built from Gita Press records. Turn it into a finished, natural email: answer everything the reader asked, in a sensible order, without repeating yourself.

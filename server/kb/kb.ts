@@ -1,5 +1,5 @@
 /**
- * Settings → Skills & Knowledge.
+ * Master data → Skills & Knowledge.
  *
  * Skills are named instruction sets (markdown) with "applies when": how to sort emails, the reply rules, tone,
  * how to answer order problems, Kalyan, free-book requests, bulk orders. Knowledge is what Gita Press knows:

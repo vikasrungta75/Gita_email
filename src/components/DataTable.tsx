@@ -5,6 +5,7 @@
  * The table's state lives in the address (q, sort, dir, f.<col>, min.<col>, max.<col>, page), so a filtered view can
  * be bookmarked, shared, or opened from a dashboard.
  */
+import { WideTable } from './WideTable';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -118,7 +119,7 @@ export default function DataTable({ name, title, actions, onRow }: { name: strin
 			</div>
 			<div className="card-body flush">
 				{data.isLoading ? <Loader /> : !data.data?.rows?.length ? <Empty text="No rows match." /> : (
-					<div className="table-wrap" style={{ maxHeight: '68vh', overflow: 'auto' }}>
+					<WideTable style={{ maxHeight: '68vh', overflow: 'auto' }}>
 						<table className="table sticky">
 							<thead><tr>{cols.map((c) => (
 								<th key={c.key} className={`${['num', 'money'].includes(c.type) ? 'num' : ''} sortable`} onClick={() => toggleSort(c.key)} aria-sort={sort === c.key ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
@@ -136,7 +137,7 @@ export default function DataTable({ name, title, actions, onRow }: { name: strin
 								))}</tr></tfoot>
 							)}
 						</table>
-					</div>
+					</WideTable>
 				)}
 			</div>
 			<div className="card-body row-between small">

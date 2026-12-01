@@ -49,6 +49,19 @@ async function sizesView(orgId: number) {
 const refreshReplies = async (orgId: number) => (await import('../email/enrich')).markAllForEnrich(orgId);
 
 export function registerOps(r: Router) {
+	/** Small counts shown beside the Settings and Master data menus: what is waiting for someone. */
+	r.get('/api/nav/badges', async (ctx) => {
+		requireRole(ctx.user, 'viewer');
+		const orgId = ctx.user!.orgId;
+		const [p, qn, mb, docs] = await Promise.all([
+			one<any>(`select count(*)::int n from kb_proposals where org_id=$1 and status='pending'`, [orgId]),
+			one<any>(`select count(*)::int n from conversations where org_id=$1 and not not_for_reply and reply_status in ('pending','ready') and jsonb_array_length(coalesce(open_questions,'[]'::jsonb)) > 0`, [orgId]),
+			one<any>(`select count(*) filter (where status='error')::int errors from mailboxes where org_id=$1`, [orgId]),
+			one<any>(`select count(*) filter (where data is null)::int missing from documents where org_id=$1`, [orgId]).catch(() => ({ missing: 0 })),
+		]);
+		return { kbProposals: p?.n || 0, openQuestions: qn?.n || 0, mailboxErrors: mb?.errors || 0, docsMissing: docs?.missing || 0 };
+	});
+
 	r.get('/api/master/ops', async (ctx) => {
 		requireRole(ctx.user, 'analyst');
 		const orgId = ctx.user!.orgId;

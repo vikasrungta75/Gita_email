@@ -6,7 +6,7 @@
  *   Discount structure    — discount slabs on bulk orders, postage slabs, free postage, international shipping
  *   Book list with prices — every book in the book list: code, title in English and Hindi, size, price
  *
- * They are kept in Settings → Documents like an uploaded PDF. A document made here is made again by itself when its
+ * They are kept in Master data → Documents like an uploaded PDF. A document made here is made again by itself when its
  * Master data changes (and every week); an uploaded PDF is never replaced unless someone chooses "Make from Master data".
  */
 import { sizeWeights } from '../master/sizeWeights';
@@ -234,7 +234,7 @@ export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffe
 	return p.finish();
 }
 
-/** Make a standard document and store it in Settings → Documents (replaces its PDF). */
+/** Make a standard document and store it in Master data → Documents (replaces its PDF). */
 export async function generateDocument(orgId: number, key: DocKey, by = 'Gita Mail') {
 	await ensureStandardDocuments(orgId);
 	const pdf = await makeStandardPdf(orgId, key);
