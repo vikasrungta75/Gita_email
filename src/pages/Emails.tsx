@@ -169,25 +169,24 @@ function EmailList({ meta, tab }: { meta: any; tab: string }) {
 								<Th k="sender" l="From" /><Th k="subject" l="Subject" /><Th k="group" l="Group" /><Th k="mailbox" l="Mailbox" />
 								<Th k="completeness" l="Complete" num />
 								<Th k="status" l="Status" />
-								<Th k="received" l="Received" /><Th k="waiting" l="Waiting" />
+								<Th k="received" l="Received" />
 							</tr></thead>
 							<tbody>{rows.map((r) => (
 								<tr key={r.id} data-email={r.id} className={`click ${open === r.id ? 'selected' : ''}`} onClick={() => setOpen(r.id)}>
 									<td><LevelTag level={r.criticality} /></td>
 									<>
-										<td className="small" style={{ maxWidth: 180 }}><div className="truncate"><b>{r.from_name || r.from_address}</b></div></td>
-										<td className="small" style={{ maxWidth: 380 }}>
-											<div className="truncate">{r.has_attachments && <MdAttachFile className="faint" />} {r.subject || '(no subject)'}</div>
-											{r.needs_review && r.review_reason ? <div className="xs review-reason truncate" title={r.review_reason}>Needs review: {r.review_reason}</div>
-												: <div className="xs faint truncate">{r.questions > 0 ? `${r.questions} question${r.questions > 1 ? 's' : ''} · ` : ''}{r.snippet}</div>}
+										<td className="small"><div className="truncate" style={{ maxWidth: 140 }}><b>{r.from_name || r.from_address}</b></div></td>
+										<td className="small">
+											<div className="truncate" style={{ maxWidth: 270 }}>{r.has_attachments && <MdAttachFile className="faint" />} {r.subject || '(no subject)'}</div>
+											{r.needs_review && r.review_reason ? <div className="xs review-reason truncate" style={{ maxWidth: 270 }} title={r.review_reason}>Needs review: {r.review_reason}</div>
+												: <div className="xs faint truncate" style={{ maxWidth: 270 }}>{r.questions > 0 ? `${r.questions} question${r.questions > 1 ? 's' : ''} · ` : ''}{r.snippet}</div>}
 										</td>
-										<td className="xs">{(meta.groups.find((g: any) => g.key === r.primary_group) || {}).label}{r.sub_tags?.[0] ? <div className="faint">{meta.subTags[r.sub_tags[0]]}</div> : null}</td>
-										<td className="xs faint" style={{ maxWidth: 160 }}>{(r.mailboxes || []).map((a: string) => a.split('@')[0]).join(', ')}</td>
+										<td className="xs" style={{ minWidth: 150 }}>{(meta.groups.find((g: any) => g.key === r.primary_group) || {}).label}{r.sub_tags?.[0] ? <div className="faint">{meta.subTags[r.sub_tags[0]]}</div> : null}</td>
+										<td className="xs faint" style={{ maxWidth: 120 }}>{(r.mailboxes || []).map((a: string) => a.split('@')[0]).join(', ')}</td>
 									</>
 									<td className="num"><Completeness v={r.completeness} /></td>
 									<td><StatusTag s={r.reply_status} /></td>
-									<td className="xs nowrap" title={fmtDateTime(r.last_inbound_at)}>{fmtDate(r.last_inbound_at, 'd MMM, HH:mm')}</td>
-										<td className="xs nowrap">{r.reply_status === 'sent' ? '' : waiting(r.last_inbound_at)}</td>
+									<td className="xs nowrap" title={fmtDateTime(r.last_inbound_at)}>{fmtDate(r.last_inbound_at, 'd MMM, HH:mm')}{r.reply_status === 'sent' ? null : <div className="faint">waiting {waiting(r.last_inbound_at)}</div>}</td>
 								</tr>
 							))}</tbody>
 						</table></div>
@@ -245,7 +244,7 @@ function BulkTab({ meta }: { meta: any }) {
 								<tr key={r.id} className={`click ${open === r.conversation_id ? 'selected' : ''}`} onClick={() => setOpen(r.conversation_id)}>
 									<td><LevelTag level={r.criticality} /></td>
 									<td className="small"><b>{r.from_name || r.from_address}</b></td>
-									<td className="small" style={{ maxWidth: 300 }}><div className="truncate">{r.subject}</div><div className="xs faint">{r.lines} book line{r.lines === 1 ? '' : 's'}</div></td>
+									<td className="small" style={{ maxWidth: 270 }}><div className="truncate">{r.subject}</div><div className="xs faint">{r.lines} book line{r.lines === 1 ? '' : 's'}</div></td>
 									<td><span className="stage-tag" style={{ '--st': STAGE_COLOR[r.stage] } as any}>{stages.find((s) => s.key === r.stage)?.label || r.stage}</span></td>
 									<td className="num small">{r.value ? inr(r.value) : '–'}</td>
 									<td className="xs nowrap">{fmtDate(r.last_inbound_at, 'd MMM')}</td>
