@@ -24,6 +24,7 @@ export function SideNav<T extends string>({ groups, value, onChange, label, sear
 				<div className="side-nav-find">
 					<MdSearch aria-hidden />
 					<input value={find} onChange={(e) => setFind(e.target.value)} placeholder={`Find in ${label.toLowerCase()}`} aria-label={`Find in ${label}`}
+						type="search" role="searchbox" name="sidenav-find" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-1p-ignore data-lpignore="true" data-form-type="other"
 						onKeyDown={(e) => { if (e.key === 'Enter' && first) { onChange(first.v); setFind(''); } if (e.key === 'Escape') setFind(''); }} />
 					{find && <button type="button" aria-label="Clear" onClick={() => setFind('')}><MdClose /></button>}
 				</div>

@@ -1,5 +1,5 @@
 /**
- * Master data → Sets, prices and postage: the data from the Gita Press operations skill, viewable and replaceable.
+ * Master data → Sets only (and Freight → International for the tariff): the data from the Gita Press operations skill, viewable and replaceable.
  *  - Sets and combos: "Combo books and individual codes.xlsx" (sheet Combo-Set list)
  *  - Price change log: "Price Change ….xlsx" (Date, Code No., Book Name, Previous Price, Current Price; any sheets)
  *  - Book weights: any sheet with a code column and a weight (g) column

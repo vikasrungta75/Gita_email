@@ -3,7 +3,7 @@
  * dispatch modes, order statuses, states) · Bank details · Discount details · Freight charges · Book list (Suchi)
  * · Book links · Books (combined). Every change is kept with who made it; bank changes are admin-only.
  */
-import OpsData from './OpsData';
+import OpsData, { IntlTariffCard } from './OpsData';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -29,18 +29,18 @@ type Sub = 'kb' | 'documents' | 'locations' | 'others' | 'bank' | 'discount' | '
 type Item = { v: Sub; l: string; icon: JSX.Element; hint: string; about: string; keywords?: string; related?: [string, Sub][] };
 const GROUPS: { title: string; hint: string; items: Item[] }[] = [
 	{ title: 'Skills and documents', hint: 'What Claude follows, what replies attach', items: [
-		{ v: 'kb', l: 'Skills & Knowledge', icon: <MdPsychology />, hint: 'What Claude follows and knows', keywords: 'skills knowledge learning learned playbook amazon claude rules enhance versions', about: 'Every skill and fact Claude uses to read and answer email, with versions, approvals and learning from sent replies. Live entries come from the other pages here.', related: [['Sets, prices and postage', 'ops'], ['Documents', 'documents']] },
+		{ v: 'kb', l: 'Skills & Knowledge', icon: <MdPsychology />, hint: 'What Claude follows and knows', keywords: 'skills knowledge learning learned playbook amazon claude rules enhance versions', about: 'Every skill and fact Claude uses to read and answer email, with versions, approvals and learning from sent replies. Live entries come from the other pages here.', related: [['Sets only', 'ops'], ['Documents', 'documents']] },
 		{ v: 'documents', l: 'Documents', icon: <MdDescription />, hint: 'PDFs to attach to replies', keywords: 'pdf attach payment branches discount booklist', about: 'Payment information, branch details, discount and postage, and the book list, made from the pages here in the Gita Press style, plus any PDF you upload.', related: [['Bank details', 'bank'], ['Locations', 'locations'], ['Discount details', 'discount'], ['Books (combined)', 'books']] },
 	] },
 	{ title: 'Books and prices', hint: 'What a price table is built from', items: [
 		{ v: 'books', l: 'Books (combined)', icon: <MdLibraryBooks />, hint: 'One row per code, editable', keywords: 'titles hindi price size pages carton', about: 'Every book code with its titles, size, pages, carton, price and links. A price or size edited here is kept when the next Suchi is uploaded.', related: [['Book list (Suchi)', 'suchi'], ['Book links', 'links']] },
 		{ v: 'suchi', l: 'Book list (Suchi)', icon: <MdMenuBook />, hint: 'Upload the Suchi PDF or Excel', keywords: 'suchi catalogue best sellers stock', about: 'The Gita Press book list: titles, sizes, pages, books per carton and prices, with a dashboard and upload history.', related: [['Books (combined)', 'books']] },
 		{ v: 'links', l: 'Book links', icon: <MdLink />, hint: 'gitapress.org and Amazon', keywords: 'amazon website url', about: 'The website and Amazon links for each book, used in replies and to read Amazon links in email.', related: [['Books (combined)', 'books']] },
-		{ v: 'ops', l: 'Sets, prices and postage', icon: <MdLayers />, hint: 'Sets, price log, weights, India Post', keywords: 'combo set price change log weight size india post postage abroad asin tariff', about: 'Sets and combos, the price change log, book sizes and weights, Amazon ASINs and the India Post tariff for postage abroad.', related: [['Freight charges', 'freight']] },
+		{ v: 'ops', l: 'Sets only', icon: <MdLayers />, hint: 'Sets, price log, sizes, weights, ASINs', keywords: 'combo set price change log weight size asin', about: 'Sets and combos, the price change log, book sizes and weights, and Amazon ASINs. Postage abroad has moved to Freight charges → International.', related: [['Freight charges', 'freight']] },
 	] },
 	{ title: 'Charges and payment', hint: 'Discount, postage, bank', items: [
 		{ v: 'discount', l: 'Discount details', icon: <MdPercent />, hint: 'Bulk-order slabs', keywords: 'bulk discount slab', about: 'The discount on bulk orders by book value. Used in bulk replies and the discount PDF.', related: [['Documents', 'documents']] },
-		{ v: 'freight', l: 'Freight charges', icon: <MdLocalShipping />, hint: 'Postage in India, GST, packing', keywords: 'postage shipping gst packing', about: 'Postage within India by book value, and the GST and packing weight for postage abroad.', related: [['Sets, prices and postage', 'ops']] },
+		{ v: 'freight', l: 'Freight charges', icon: <MdLocalShipping />, hint: 'Domestic and international postage', keywords: 'postage shipping gst packing domestic india international abroad india post tariff weight country band calculator', about: 'Postage within India by book value (Domestic), and postage abroad from the India Post international tariff by weight, with the GST, packing and a per-country calculator (International).', related: [['Sets only', 'ops']] },
 		{ v: 'bank', l: 'Bank details', icon: <MdAccountBalance />, hint: 'Account, IFSC, SWIFT, UPI QR', keywords: 'bank payment upi qr ifsc swift account', about: 'The account readers pay into, with the UPI QR code. Only admins can change it, and every change is kept.', related: [['Documents', 'documents']] },
 	] },
 	{ title: 'Places and lists', hint: 'Branches and reference lists', items: [
@@ -192,30 +192,37 @@ function Freight({ data }: { data: any }) {
 		return inr([...f.slabs].sort((a, b) => a.to - b.to).find((s: any) => v <= s.to)?.postage ?? f.slabs.at(-1)?.postage);
 	};
 	return (
-		<Card title="Freight charges (postage within India)" sub="Postage by book value, before any discount. Rule 1: whenever a discount is given, postage is extra at actual cost. Rule 2: with no discount, an order above the first figure and below the second ships free; up to the first figure the slabs apply." accent={COLORS.amber}>
-			<div className="table-wrap"><table className="table">
-				<thead><tr><th>Book value up to (₹)</th><th>Postage (₹)</th><th /></tr></thead>
-				<tbody>{f.slabs.map((s: any, i: number) => (
-					<tr key={i}><td><input className="input sm" type="number" disabled={!m} value={s.to} onChange={(e) => set(i, 'to', e.target.value)} /></td><td><input className="input sm" type="number" disabled={!m} value={s.postage} onChange={(e) => set(i, 'postage', e.target.value)} /></td>
-						<td>{m && <button className="btn ghost sm" onClick={() => setF({ ...f, slabs: f.slabs.filter((_x: any, j: number) => j !== i) })}>×</button>}</td></tr>
-				))}</tbody>
-			</table></div>
-			<div className="grid g-2 mt-8">
-				<div className="grid g-2">
-					<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
-					<div className="field"><label>…and below (₹)</label><input className="input" type="number" disabled={!m} value={f.freeTo ?? ''} placeholder="no limit" onChange={(e) => setF({ ...f, freeTo: e.target.value === '' ? null : Number(e.target.value) })} /><span className="hint">From this value, with no discount, postage is at actual cost.</span></div>
+		<div className="col gap-16">
+			<Card title="Domestic — postage within India" sub="Postage by book value, before any discount. Rule 1: whenever a discount is given, postage is extra at actual cost. Rule 2: with no discount, an order above the first figure and below the second ships free; up to the first figure the slabs apply." accent={COLORS.amber}>
+				<div className="table-wrap"><table className="table">
+					<thead><tr><th>Book value up to (₹)</th><th>Postage (₹)</th><th /></tr></thead>
+					<tbody>{f.slabs.map((s: any, i: number) => (
+						<tr key={i}><td><input className="input sm" type="number" disabled={!m} value={s.to} onChange={(e) => set(i, 'to', e.target.value)} /></td><td><input className="input sm" type="number" disabled={!m} value={s.postage} onChange={(e) => set(i, 'postage', e.target.value)} /></td>
+							<td>{m && <button className="btn ghost sm" onClick={() => setF({ ...f, slabs: f.slabs.filter((_x: any, j: number) => j !== i) })}>×</button>}</td></tr>
+					))}</tbody>
+				</table></div>
+				<div className="grid g-2 mt-8">
+					<div className="grid g-2">
+						<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
+						<div className="field"><label>…and below (₹)</label><input className="input" type="number" disabled={!m} value={f.freeTo ?? ''} placeholder="no limit" onChange={(e) => setF({ ...f, freeTo: e.target.value === '' ? null : Number(e.target.value) })} /><span className="hint">From this value, with no discount, postage is at actual cost.</span></div>
+					</div>
+					<label className="row gap-8 small"><input type="checkbox" disabled={!m} checked={f.actualsWithDiscount !== false} onChange={(e) => setF({ ...f, actualsWithDiscount: e.target.checked })} /> With any discount, postage is extra at actual cost</label>
 				</div>
-				<label className="row gap-8 small"><input type="checkbox" disabled={!m} checked={f.actualsWithDiscount !== false} onChange={(e) => setF({ ...f, actualsWithDiscount: e.target.checked })} /> With any discount, postage is extra at actual cost</label>
+				<div className="xs faint mt-8">Check: {[100, 700, 1000, 1001, 4999, 5000].map((v) => `${inr(v)} → ${post(v)}`).join(' · ')} · any order with a discount → {post(3000, true)}</div>
+				{m && <div className="row gap-8 mt-8"><button className="btn sm" onClick={() => setF({ ...f, slabs: [...f.slabs, { to: 0, postage: 0 }] })}>+ Slab</button><button className="btn primary sm" disabled={save.isPending} onClick={() => save.mutate(f)}><MdSave /> Save</button></div>}
+			</Card>
+
+			<Card title="International — settings for postage abroad" sub="The GST and packing applied to the India Post international tariff below. Postage abroad is worked out from the tariff by weight and the book weights (set the weights under Sets only)." accent={COLORS.navy}>
 				<div className="grid g-2">
 					<div className="field"><label>GST on the India Post tariff (%)</label><input className="input" type="number" disabled={!m} value={f.intlTariffGstPct ?? 0} onChange={(e) => setF({ ...f, intlTariffGstPct: e.target.value })} /><span className="hint">Added on top of the charge in the India Post international tariff (0 when the sheet's charge is the full amount to add).</span></div>
 					<div className="field"><label>GST on the old air parcel rate (%)</label><input className="input" type="number" disabled={!m} value={f.intlGstPct ?? 18} onChange={(e) => setF({ ...f, intlGstPct: e.target.value })} /><span className="hint">Only for a country missing from the new tariff.</span></div>
 					<div className="field"><label>Packing weight per parcel (g)</label><input className="input" type="number" disabled={!m} value={f.packingGrams ?? 200} onChange={(e) => setF({ ...f, packingGrams: e.target.value })} /><span className="hint">Added to the books' weight before the postage is worked out.</span></div>
 				</div>
-				<div className="xs faint">Postage abroad is worked out from the India Post tariff and the book weights: Master data → Sets, prices and postage.</div>
-			</div>
-			<div className="xs faint">Check: {[100, 700, 1000, 1001, 4999, 5000].map((v) => `${inr(v)} → ${post(v)}`).join(' · ')} · any order with a discount → {post(3000, true)}</div>
-			{m && <div className="row gap-8 mt-8"><button className="btn sm" onClick={() => setF({ ...f, slabs: [...f.slabs, { to: 0, postage: 0 }] })}>+ Slab</button><button className="btn primary sm" disabled={save.isPending} onClick={() => save.mutate(f)}><MdSave /> Save</button></div>}
-		</Card>
+				{m && <div className="row gap-8 mt-8"><button className="btn primary sm" disabled={save.isPending} onClick={() => save.mutate(f)}><MdSave /> Save</button></div>}
+			</Card>
+
+			<IntlTariffCard manager={m} />
+		</div>
 	);
 }
 

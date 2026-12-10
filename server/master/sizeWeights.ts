@@ -1,5 +1,5 @@
 /**
- * Book sizes and weights (Master data → Sets, prices and postage). Each Suchi size has a weight range; a book is
+ * Book sizes and weights (Master data → Sets only). Each Suchi size has a weight range; a book is
  * placed in its size's range by its pages: a book as thin as the thinnest of that size (the 5th percentile) weighs the
  * bottom of the range and one as thick as the thickest (the 95th percentile) the top; outliers do not stretch the scale. "Pages at bottom / top" can be set by hand; left empty they come from the book list. A book's own weight,
  * where known, is always used before this estimate. Used for India Post postage abroad.
