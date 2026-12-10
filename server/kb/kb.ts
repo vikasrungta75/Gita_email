@@ -33,7 +33,7 @@ export type Purpose = 'analysis' | 'compose';
 export const KNOWLEDGE_CATEGORIES = ['policies', 'branches', 'payment', 'shipping', 'kalyan', 'links', 'corrections', 'other'] as const;
 export const LIVE_SOURCES: Record<string, string> = {
 	branches: 'Master data → Locations', bank: 'Master data → Bank details', freight: 'Master data → Freight charges', discount: 'Master data → Discount details',
-	kalyan_prices: 'Master data → Kalyan prices', links: 'Settings → Reply drafts (ordering links)', corrections: 'Emails → Needs review (corrections)', sets: 'Master data → Sets, prices and postage',
+	kalyan_prices: 'Master data → Kalyan prices', links: 'Settings → Reply drafts (ordering links)', corrections: 'Emails → Needs review (corrections)', sets: 'Master data → Sets only',
 };
 
 interface Seed { key: string; kind: Kind; category?: string; name: string; applies_when?: string; groups?: string[]; purposes: Purpose[]; body?: string; live?: string; active?: boolean }
@@ -105,7 +105,7 @@ const INDIA_POST_OLD = `- Postage abroad is worked out by Gita Mail from the Ind
 - Other India Post services exist: ITPS (tracked packet, per 50 g, up to 2–5 kg) and EMS (Speed Post, per 250 g, up to 20–35 kg by country). Offer them only if the reader asks for faster or tracked delivery; staff confirm the rate.
 - Extras (also with GST): registration ₹150 per article; advice of delivery ₹20; insurance on request.
 - Rates are the same for the whole country: never by state, city or ZIP code.`;
-const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international tariff by weight (Master data → Sets, prices and postage): for each of 219 countries and each 100 g band up to 100 kg it gives the delivery charge to add, the number of packages and the service (ITPS for lighter parcels, then Air Parcel or EMS). The packing weight is added to the books. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg). Heavier than 100 kg goes as more than one shipment.
+const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international tariff by weight (Master data → Freight charges → International): for each of 219 countries and each 100 g band up to 100 kg it gives the delivery charge to add, the number of packages and the service (ITPS for lighter parcels, then Air Parcel or EMS). The packing weight is added to the books. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg). Heavier than 100 kg goes as more than one shipment.
 - The price table shows the service and the charge; repeat them as they are. Postage abroad is always added to the books (it is the actual India Post charge), whatever the discount.
 - When the weight is an estimate, say the postage is "about" the amount and is confirmed when the parcel is weighed at dispatch; never present it as final. When staff give the weighed parcel or set the postage by hand, the postage is final.
 - Pakistan: India Post does not deliver at present ("Not available" in the tariff); say so politely and do not quote postage.
@@ -207,7 +207,7 @@ export async function liveBody(orgId: number, live: string): Promise<string> {
 		}
 		case 'sets': {
 			const rows = await q<any>(`select set_code, title_en, title_hi, codes, copies from book_sets where org_id=$1 and source='combo' order by set_code`, [orgId]);
-			return rows.length ? rows.map((r) => `- ${r.set_code}: ${r.title_en || ''}${r.title_hi ? ` / ${r.title_hi}` : ''} = ${r.copies > 1 ? `${r.copies} copies of ${r.codes[0]}` : `books ${r.codes.join(', ')}`}`).join('\n') : '- No set list yet (Master data → Sets, prices and postage).';
+			return rows.length ? rows.map((r) => `- ${r.set_code}: ${r.title_en || ''}${r.title_hi ? ` / ${r.title_hi}` : ''} = ${r.copies > 1 ? `${r.copies} copies of ${r.codes[0]}` : `books ${r.codes.join(', ')}`}`).join('\n') : '- No set list yet (Master data → Sets only).';
 		}
 		case 'corrections': {
 			const rows = await q<any>('select subject, from_category, to_category, to_sub_tag, note, created_by, created_at from classification_corrections where org_id=$1 and active order by created_at desc limit 30', [orgId]);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, qs } from '../../api/client';
-import { Card, Empty, Loader, PageHead } from '../../components/ui';
+import { Card, Empty, Loader, PageHead, SortTh, useSort } from '../../components/ui';
 import { COLORS, fmtDateTime } from '../../lib/format';
 
 const GROUPS = [
@@ -21,6 +21,7 @@ export default function Audit() {
 	const [user, setUser] = useState('');
 	const [offset, setOffset] = useState(0);
 	const { data, isLoading } = useQuery({ queryKey: ['audit', action, user, offset], queryFn: () => api(`/audit${qs({ action, user, offset })}`) });
+	const { sorted, sort, onSort } = useSort<any>(data?.rows || []);
 	return (
 		<>
 			<PageHead kw="Audit" rest="log" sub="Append-only record of who did what and when." />
@@ -34,9 +35,9 @@ export default function Audit() {
 				{isLoading ? <Loader /> : !data?.rows?.length ? <Empty text="No activity" /> : (
 					<div className="table-wrap">
 						<table className="table">
-							<thead><tr><th>Time</th><th>User</th><th>Action</th><th>Entity</th><th>Details</th><th>IP address</th></tr></thead>
+							<thead><tr><SortTh k="created_at" sort={sort} onSort={onSort}>Time</SortTh><SortTh k="user_email" sort={sort} onSort={onSort}>User</SortTh><SortTh k="action" sort={sort} onSort={onSort}>Action</SortTh><SortTh k="entity_type" sort={sort} onSort={onSort}>Entity</SortTh><th>Details</th><SortTh k="ip_address" sort={sort} onSort={onSort}>IP address</SortTh></tr></thead>
 							<tbody>
-								{data.rows.map((r: any) => (
+								{sorted.map((r: any) => (
 									<tr key={r.id}>
 										<td className="small nowrap">{fmtDateTime(r.created_at)}</td>
 										<td className="small">{r.user_email || 'system'}</td>

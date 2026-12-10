@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MdClose, MdExpandMore, MdInbox, MdTrendingDown, MdTrendingUp } from 'react-icons/md';
 import { COLORS, stateLabel } from '../lib/format';
@@ -289,5 +289,46 @@ export function MultiSelect({
 				</div>
 			)}
 		</div>
+	);
+}
+
+/**
+ * Click-to-sort for a plain <table className="table"> whose rows are objects. useSort returns the sorted rows and a
+ * SortState; put a <SortTh k="field" …> in the header for each column to sort by that field. Clicking a heading sorts
+ * ascending, clicking again reverses; numbers sort as numbers, text alphabetically (numeric-aware), blanks last.
+ */
+export type SortState = { key: string; dir: 'asc' | 'desc' } | null;
+export function useSort<T>(rows: T[], initial: SortState = null) {
+	const [sort, setSort] = useState<SortState>(initial);
+	const sorted = useMemo(() => {
+		if (!sort) return rows;
+		const { key, dir } = sort;
+		const out = [...rows].sort((a, b) => {
+			const av = (a as any)[key], bv = (b as any)[key];
+			const an = av === null || av === undefined || av === '';
+			const bn = bv === null || bv === undefined || bv === '';
+			if (an && bn) return 0;
+			if (an) return 1;
+			if (bn) return -1;
+			if (typeof av === 'number' && typeof bv === 'number') return av - bv;
+			const as = String(av), bs = String(bv);
+			const na = Number(as), nb = Number(bs);
+			if (!Number.isNaN(na) && !Number.isNaN(nb) && as.trim() !== '' && bs.trim() !== '') return na - nb;
+			return as.localeCompare(bs, undefined, { numeric: true, sensitivity: 'base' });
+		});
+		return dir === 'desc' ? out.reverse() : out;
+	}, [rows, sort]);
+	const onSort = (key: string) => setSort((p) => (p && p.key === key ? { key, dir: p.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+	return { sorted, sort, onSort };
+}
+
+export function SortTh({ k, sort, onSort, children, className }: { k: string; sort: SortState; onSort: (k: string) => void; children: ReactNode; className?: string }) {
+	const active = sort?.key === k;
+	return (
+		<th className={`sort-th${active ? ' on' : ''}${className ? ` ${className}` : ''}`} aria-sort={active ? (sort!.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+			tabIndex={0} role="button" onClick={() => onSort(k)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSort(k); } }}
+			title="Sort by this column; click again to reverse">
+			<span className="sort-th-in">{children}<span className="sort-caret" aria-hidden>{active ? (sort!.dir === 'asc' ? '▲' : '▼') : '↕'}</span></span>
+		</th>
 	);
 }

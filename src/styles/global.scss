@@ -2844,3 +2844,12 @@ a { color: var(--pink-dark); }
 .proposed-mail { background: var(--cream, #FFF8EE); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; }
 .proposed-mail .mail-preview { white-space: pre-wrap; margin-top: 4px; }
 .p-12 { padding: 12px; }
+
+/* Click-to-sort headings on plain tables (useSort / SortTh) */
+.table th.sort-th { cursor: pointer; user-select: none; white-space: nowrap; }
+.table th.sort-th:hover { background: var(--hover, rgba(0,0,0,.04)); }
+.table th.sort-th:focus-visible { outline: 2px solid var(--accent, #8a6d3b); outline-offset: -2px; }
+.table th.sort-th .sort-th-in { display: inline-flex; align-items: center; gap: 4px; }
+.table th.sort-th.num .sort-th-in { justify-content: flex-end; }
+.table th.sort-th .sort-caret { font-size: .72em; opacity: .35; line-height: 1; }
+.table th.sort-th.on .sort-caret { opacity: .9; }

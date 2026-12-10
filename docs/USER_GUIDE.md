@@ -173,7 +173,12 @@ Locations · Others (delivery partners and tracking sites, Kalyan subscription t
 statuses, state spellings) · Bank details (admin only, audited) with the payment QR · Discount details · Freight charges ·
 Book list (Suchi: the PDF or the Excel version; check summary first) · Book links (gitapress.org and Amazon) · Books
 (combined): one row per code with both, editable; a price or size edited here is kept when the next Suchi is uploaded ·
-Sets, prices and postage (below).
+Sets only (below).
+
+**Freight charges** has two parts: **Domestic** — postage within India by book value, the free-postage band and the
+"with any discount, postage is extra at actuals" rule; and **International** — the GST and packing for postage abroad and
+the **India Post postage abroad** tariff (calculator and per-country bands), which moved here from the old "Sets, prices
+and postage" page.
 
 **Book list (Suchi)** and **Book links** each have a **Dashboard**, **All data** and **Upload and history**:
 * Suchi: titles, sets, best sellers, typical price, titles in and out of stock at Gorakhpur, titles with an online link;
@@ -181,7 +186,8 @@ Sets, prices and postage (below).
 * Book links: gitapress.org and Amazon coverage, books with no link, by language; best sellers with no online link. The
   links open from the table.
 
-**Sets, prices and postage** (from the Gita Press operations playbook; each part can be replaced by an upload):
+**Sets only** (from the Gita Press operations playbook; each part can be replaced by an upload. Postage abroad has moved
+to Freight charges → International):
 * **Sets and combos**: the 55 set codes — multi-volume sets (CB003 = 26 + 27), combos of different books and packs of
   copies (CB048 = 3 × 787). In a reply a set is **one line** in the price table with its books named underneath, at the
   set's own price, or else the sum of its books × copies. A set is **available** when every book in it is in stock at
@@ -201,7 +207,7 @@ Sets, prices and postage (below).
 * **Amazon ASINs**: an ASIN, ISBN or amazon.in/dp/ link in an email is read into the price table as the book, set or
   pack it is listed under (389 ASINs from the Amazon master playbook plus those in Book links; upload the ASIN master
   to add more). Amazon seller SKUs (GITAPRESS_1112_D, 695_pack of 5_PK_5, 1964,1965,1969) are read the same way.
-* **India Post postage abroad**: the India Post international tariff by weight (International_Postal_Tariff.xlsx):
+* **India Post postage abroad** (now under **Freight charges → International**): the India Post international tariff by weight (International_Postal_Tariff.xlsx):
   219 countries, 100 g bands up to 100 kg, each with the delivery charge to add, the number of packages and the
   service (ITPS, Air Parcel or EMS). Pakistan is *Not available*. With a calculator and a view of every band; upload a
   new sheet in the same layout to replace it. No GST is added on top unless set under Freight charges; the packing
