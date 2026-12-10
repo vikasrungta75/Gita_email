@@ -12,7 +12,7 @@ import { defaultOrgId, issueSession } from '../server/auth';
 import { getOrg } from '../server/settings';
 import { ingestMessages } from '../server/ingest';
 import { analysePending } from '../server/analyze';
-import { DEFAULTS, postageFor, discountFor, quoteTotals, saveMaster, getMaster } from '../server/master/values';
+import { DEFAULTS, postageFor, postageRule, discountFor, quoteTotals, saveMaster, getMaster } from '../server/master/values';
 import { toEntry, parseSuchiPdf, applySuchi, parseSuchiTable, SUCHI_COLUMNS, suchiRows } from '../server/master/suchi';
 import { stateByPrefix, checkHeader } from '../server/kalyan/customers';
 import { startBatch, addRows, finishBatch, confirmBatch, processBatches } from '../server/uploads/batches';
@@ -64,9 +64,19 @@ assert.equal(t1.postage, 200);
 assert.equal(t1.total, 1100);
 const t2 = quoteTotals(D, F, 2500, { discount: true });
 assert.equal(t2.discount.amount, 250);
-assert.equal(t2.postage, 0, 'postage on the value before discount');
-assert.equal(t2.total, 2250);
+assert.equal(t2.postage, null, 'rule 1: with a discount, postage is extra at actuals');
+assert.equal(t2.postageMode, 'actuals');
+assert.equal(t2.total, 2250, 'the total is for the books; postage is extra');
 assert.equal(quoteTotals(D, F, 2500, { discount: false }).total, 2500, 'no discount on retail lines');
+// rule 2: no discount, above ₹1,000 and below ₹5,000 → free; from ₹5,000 → at actuals; up to ₹1,000 → slabs
+assert.equal(postageRule(F, 1001).mode, 'free');
+assert.equal(postageRule(F, 4999.5).mode, 'free');
+assert.equal(postageRule(F, 5000).mode, 'actuals');
+assert.equal(postageRule(F, 1000).amount, 200);
+assert.equal(postageRule(F, 3000, 300).mode, 'actuals', 'any discount → at actuals');
+assert.equal(postageRule({ ...F, actualsWithDiscount: false }, 3000, 300).mode, 'free', 'rule 1 can be switched off');
+assert.equal(quoteTotals(D, F, 20000, { discount: true }).postageMode, 'actuals');
+assert.equal(quoteTotals(D, F, 20000, { discount: true }).total, 15200);
 
 // ── book list (Suchi) ──
 const e6 = toEntry('6', 'गीता साधक संजीवनी (परिशिष्ट सहित) Hardbound · Best Seller · Marathi 7 · English 1080-1081', 'ग्रन्थाकार Large', '1296', '16', '₹450');
@@ -234,8 +244,9 @@ assert.ok(bd.body.includes(PRICE_TOKEN), 'the reply has the price table');
 const bulkOut = await outgoingFor(orgId, cBulk.id, bd.body);
 assert.match(bulkOut.text, /13,000\.00/, 'book value 20×450 + 50×80');
 assert.match(bulkOut.text, /20%/, 'bulk discount');
-assert.match(bulkOut.text, /10,400\.00/, 'amount to pay after 20% discount, postage free above ₹1,000');
-assert.match(bulkOut.html, /<table[^>]*>.*Unit price \(₹\).*Grand total \(amount to pay\).*10,400\.00/s, 'an HTML table in the email');
+assert.match(bulkOut.text, /10,400\.00/, 'amount for the books after 20% discount');
+assert.match(bulkOut.text, /Postage \(extra, at actual cost/, 'rule 1: a discount → postage extra at actuals');
+assert.match(bulkOut.html, /<table[^>]*>.*Unit price \(₹\).*Grand total for the books \(postage extra, at actual cost\).*10,400\.00/s, 'an HTML table in the email');
 assert.ok(!bulkOut.text.includes(PRICE_TOKEN) && !bulkOut.html.includes(PRICE_TOKEN), 'the token is replaced');
 assert.match(bd.body, /305201010035092/, 'bank details in a payment reply');
 assert.ok(!QUOTATION_WORDS.test(bd.body) && !QUOTATION_WORDS.test(bulkOut.text), 'acceptance 5: no quotation wording, even when the reader asked for a quotation');
@@ -252,7 +263,7 @@ assert.equal(it.primary_group, 'international');
 // the country (USA) is read from the email and the weight estimated from the book's size (Large, 400 pages)
 assert.equal(it.completeness, 100, `postage estimated at once: ${JSON.stringify(it.open_questions)}`);
 const estOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
-assert.match(estOut.text, /India Post air parcel to United States of America \(about [\d.]+ kg, incl\. 18% GST; estimated from the book sizes, confirmed at dispatch\)\s+about [\d,]+\.\d\d/, estOut.text);
+assert.match(estOut.text, /Postage by India Post (ITPS|Air Parcel|EMS) to USA \(about [\d.]+ kg; estimated from the book sizes, confirmed at dispatch\)\s+about [\d,]+\.\d\d/, estOut.text);
 assert.match(estOut.text, /Grand total \(about; postage confirmed at dispatch\)\s+about /, 'the total is an estimate too');
 assert.match((await draftOf(cIntl.id)).body, /SWIFT/, 'international payment details include SWIFT');
 // a book with neither a weight nor a size: the parcel weight is asked
@@ -262,7 +273,7 @@ await enrichPending(orgId, Date.now() + 60_000);
 assert.ok((await get(cIntl.id)).open_questions.some((x: any) => x.key === 'parcel_weight'), 'no size or weight: the parcel weight is asked');
 await q("update book_titles set size_en='Large' where org_id=$1 and code='9901'", [orgId]);
 await q(`insert into standing_answers (org_id, question_key, question, answer) values ($1,'kalyan_modes','Kalyan dispatch modes','Ordinary post or registered post') on conflict (org_id, question_key) do update set answer=excluded.answer`, [orgId]);
-// India Post air parcel postage, from the reader's country and the book weights, with 18% GST
+// India Post international tariff by weight, from the reader's country and the book weights
 await q(`update conversations set answers = coalesce(answers,'{}'::jsonb) || '{"country":"USA"}'::jsonb where id=$1`, [cIntl.id]);
 await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
 await markAllForEnrich(orgId);
@@ -270,9 +281,9 @@ await enrichPending(orgId, Date.now() + 60_000);
 const it2 = await get(cIntl.id);
 assert.equal(it2.completeness, 100, `postage worked out: ${JSON.stringify(it2.open_questions)}`);
 const intlOut = await outgoingFor(orgId, cIntl.id, (await draftOf(cIntl.id)).body);
-// 2 × 450 g + 200 g packing = 1,100 g to the USA: 955 + 4 × 175 = 1,655 + 18% GST = 1,952.90
-assert.match(intlOut.text, /India Post air parcel to United States of America \(1\.1 kg, incl\. 18% GST\)\s+1,952\.90/, intlOut.text);
-assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,852\.90/, 'books 900 + postage');
+// 2 × 450 g + 200 g packing = 1,100 g to the USA: the 1,001–1,100 g band, ITPS, ₹1,340 to add (no GST on top)
+assert.match(intlOut.text, /Postage by India Post ITPS to USA \(1\.1 kg\)\s+1,340\.00/, intlOut.text);
+assert.match(intlOut.text, /Grand total \(amount to pay\)\s+2,240\.00/, 'books 900 + postage');
 // the parcel weight can be answered on the email instead
 await q(`update conversations set answers = answers || '{"parcel_weight":"2.1 kg"}'::jsonb where id=$1`, [cIntl.id]);
 await q('update conversations set needs_enrich=true where id=$1', [cIntl.id]);
@@ -329,7 +340,7 @@ const retailT = await priceTable(orgId, [{ code: '9902', qty: 2, qty_stated: fal
 assert.equal(retailT.discount, null, 'no discount on retail'); assert.equal(retailT.postage, 70); assert.equal(retailT.total, 230);
 assert.deepEqual(retailT.defaultQty, ['9902'], 'a quantity not stated is flagged');
 const txt = tableText(priced, false);
-assert.match(txt, /Book\s+Quantity\s+Unit price \(₹\)\s+Total \(₹\)/); assert.match(txt, /Grand total \(amount to pay\)\s+10,400\.00/);
+assert.match(txt, /Book\s+Quantity\s+Unit price \(₹\)\s+Total \(₹\)/); assert.match(txt, /Grand total for the books \(postage extra, at actual cost\)\s+10,400\.00/);
 assert.match(tableText(priced, true), /कुल देय राशि/, 'Hindi headings for a Hindi reply');
 // unavailable books say so, without counts; a branch in the reader's own city that has the book is named
 await q(`insert into book_titles (org_id, code, name, suchi_price) values ($1,'9903','Test Out Of Stock',25) on conflict do nothing`, [orgId]);
@@ -929,9 +940,14 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	assert.equal((await call('GET', '/api/books/search?q=CB990')).data[0].code, 'CB990', 'sets can be added to the price table by code');
 	// postage calculator and uploads
 	const pst = await call('GET', '/api/master/ops/postage?country=UK&grams=1200');
-	assert.equal(pst.data.country, 'Great Britain'); assert.equal(pst.data.net, 1470 + 4 * 125); assert.equal(pst.data.total, Math.round((1470 + 500) * 1.18 * 100) / 100);
+	assert.equal(pst.data.country, 'United Kingdom'); assert.equal(pst.data.net, 920); assert.equal(pst.data.total, 920); assert.deepEqual(pst.data.services, ['ITPS']);
 	const big = await call('GET', '/api/master/ops/postage?country=Nepal&grams=25000');
-	assert.equal(big.data.parcels, 2, 'over 20 kg goes as two parcels');
+	assert.equal(big.data.total, 5930); assert.equal(big.data.packages, 2, 'the tariff gives the packages'); assert.deepEqual(big.data.services, ['Air Parcel']);
+	assert.equal((await call('GET', '/api/master/ops/postage?country=Pakistan&grams=500')).data.available, false, 'Pakistan: not available');
+	const huge = await call('GET', '/api/master/ops/postage?country=USA&grams=150000');
+	assert.equal(huge.data.shipments.length, 2, 'above 100 kg: more than one shipment');
+	assert.equal((await call('GET', '/api/master/ops/postage?country=Great%20Britain&grams=1200')).data.country, 'United Kingdom', 'the India Post name finds the country');
+	assert.equal((await call('GET', '/api/master/ops/postage?country=Atlantis&grams=1200')).status, 404);
 	const { countryInText } = await import('../server/email/postage');
 	assert.equal(countryInText('Books to USA\nPlease send 2 copies'), 'USA', 'the country named in the email is used for the postage');
 	assert.equal(countryInText('I live in Dubai'), 'UAE');
@@ -999,6 +1015,110 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	for (const k of ['kbProposals', 'openQuestions', 'mailboxErrors', 'docsMissing']) assert.equal(typeof nb.data[k], 'number', `${k} is a count`);
 }
 
+// ── the price table: every figure editable, saved or finalised; the two postage rules ──
+{
+	const { tableText: tt, conversationTable: ct } = await import('../server/email/prices');
+	// a retail order of ₹1,000–5,000 with no discount: postage free (rule 2)
+	const retail2 = await priceTable(orgId, [{ code: '9902', qty: 20, qty_stated: true }], { kind: 'retail' });
+	assert.equal(retail2.bookValue, 1600); assert.equal(retail2.postageMode, 'free'); assert.equal(retail2.total, 1600);
+	// ₹5,000 or more with no discount: at actuals, not in the total
+	const retail5 = await priceTable(orgId, [{ code: '9901', qty: 12, qty_stated: true }], { kind: 'retail' });
+	assert.equal(retail5.postageMode, 'actuals'); assert.equal(retail5.total, 5400); assert.match(tt(retail5, false), /at actuals/);
+	// a hand discount on a retail table makes postage extra at actuals (rule 1)
+	const hd = await priceTable(orgId, [{ code: '9902', qty: 20, qty_stated: true }], { kind: 'retail', overrides: { discount: { pct: 10 } } });
+	assert.equal(hd.discount!.amount, 160); assert.equal(hd.postageMode, 'actuals'); assert.equal(hd.total, 1440);
+	// staff change a unit price, the discount and the postage on the bulk email, then save
+	await q(`update conversations set primary_group='bulk_order', group_locked=true where id=$1`, [cBulk.id]);
+	const s1 = await call('PUT', `/api/emails/${cBulk.id}/price-items`, { items: [{ code: '9901', qty: 20 }, { code: '9902', qty: 50 }], units: { '9902': 75 }, discount: { amount: 2000 }, postage: { mode: 'charge', amount: 350 }, note: 'agreed by phone', action: 'save' });
+	assert.equal(s1.status, 200, JSON.stringify(s1.data));
+	assert.equal(s1.data.status, 'saved'); assert.equal(s1.data.lines.find((l: any) => l.code === '9902').unit, 75); assert.equal(s1.data.lines.find((l: any) => l.code === '9902').handPrice, true);
+	assert.equal(s1.data.bookValue, 9000 + 3750); assert.equal(s1.data.discount.amount, 2000); assert.equal(s1.data.postage, 350); assert.equal(s1.data.total, 12750 - 2000 + 350);
+	assert.equal(s1.data.note, 'agreed by phone');
+	assert.match(tt((await ct(cBulk.id))!.table, false), /Grand total \(amount to pay\)\s+11,100\.00/, 'the reply uses the saved table');
+	// finalise: locked; prices kept even if the book list changes
+	const fin = await call('PUT', `/api/emails/${cBulk.id}/price-items`, { action: 'finalize' });
+	assert.equal(fin.data.status, 'final'); assert.ok(fin.data.finalAt);
+	assert.equal((await call('PUT', `/api/emails/${cBulk.id}/price-items`, { units: { '9901': 1 } })).status, 409, 'a final table cannot be changed');
+	await q(`insert into price_changes (org_id, code, changed_on, name, prev, cur) values ($1,'9901','2026-12-01','Test Gita',450,500) on conflict do nothing`, [orgId]);
+	assert.equal((await ct(cBulk.id))!.table.lines.find((l) => l.code === '9901')!.unit, 450, 'final prices do not move with the price log');
+	const reo = await call('PUT', `/api/emails/${cBulk.id}/price-items`, { action: 'reopen' });
+	assert.equal(reo.data.status, 'saved'); assert.equal(reo.data.lines.find((l: any) => l.code === '9901').unit, 500, 'reopened: the current price again');
+	await q(`delete from price_changes where org_id=$1 and code='9901' and changed_on='2026-12-01'`, [orgId]);
+	// back to the rules: no hand discount or postage → the slab discount and postage at actuals
+	const back = await call('PUT', `/api/emails/${cBulk.id}/price-items`, { units: { '9902': null }, discount: null, postage: null, action: 'save' });
+	assert.equal(back.data.discount.label, '20%'); assert.equal(back.data.postageMode, 'actuals'); assert.equal(back.data.total, 10400);
+	assert.equal((await call('PUT', `/api/emails/${cBulk.id}/price-items`, { discount: { pct: 120 } })).status, 400);
+	// abroad: the country can be set in the table; countries come from the India Post tariff
+	const ic = await call('GET', '/api/intl-countries');
+	assert.ok(ic.data.includes('USA') && ic.data.length >= 200);
+	await q(`update conversations set primary_group='international', group_locked=true where id=$1`, [cIntl.id]);
+	const uk = await call('PUT', `/api/emails/${cIntl.id}/price-items`, { country: 'United Kingdom', parcelGrams: 1200, action: 'save' });
+	assert.equal(uk.data.abroad.tariffCountry, 'United Kingdom'); assert.equal(uk.data.abroad.postage, 920); assert.equal(uk.data.abroad.service, 'ITPS');
+	const pk = await call('PUT', `/api/emails/${cIntl.id}/price-items`, { country: 'Pakistan', action: 'save' });
+	assert.equal(pk.data.abroad.notAvailable, true); assert.equal(pk.data.total, null);
+	await call('PUT', `/api/emails/${cIntl.id}/price-items`, { country: null, parcelGrams: null, action: 'save' });
+}
+
+// ── customer database (email is the key), dashboard and targeted marketing ──
+{
+	await q(`insert into orders (org_id, order_key, order_id, customer_name, email, email_ok, phone10, total, status_label, ordered_at, ship_city, ship_pin)
+		values ($1,'GPHO_990002','GPHO_990002','Asha Verma','asha.rb@gmail.com',true,'9876500001',620,'Order Placed', now() - interval '3 days','Jaipur','302015'),
+		       ($1,'GPHO_990003','GPHO_990003','Asha Verma','ASHA.rb@gmail.com',true,'9876500001',300,'Delivered', now() - interval '40 days','Jaipur','302015'),
+		       ($1,'GPHO_990004','GPHO_990004','Old Reader','old.rb@example.com',true,null,900,'Shipped', now() - interval '400 days','Pune','411001') on conflict do nothing`, [orgId]);
+	await q(`insert into kalyan_subscribers (org_id, custno, name, city, pin, email, email_ok, sub_type, mode, last_dispatch, renewal_est)
+		values ($1,'990101','Asha Verma','Jaipur','302015','asha.rb@gmail.com',true,'1Y','REGISTERED', current_date - 20, current_date + 30),
+		       ($1,'990102','Kalyan Reader','Agra','282001','kr.rb@example.com',true,'1Y','ORDINARY', current_date - 400, current_date - 30) on conflict do nothing`, [orgId]);
+	await q(`update conversations set primary_group='order_status', is_automated=false, is_internal=false where id=$1`, [cOrder.id]);
+	const rf = await call('POST', '/api/people/refresh');
+	assert.equal(rf.status, 200); assert.ok(rf.data.profiles >= 5, JSON.stringify(rf.data));
+	const asha = await call('GET', `/api/people/${encodeURIComponent('asha.rb@gmail.com')}`);
+	assert.equal(asha.status, 200);
+	assert.equal(asha.data.orders_count, 3, 'orders under the same email in any case');
+	assert.equal(asha.data.gp_customer, true); assert.equal(asha.data.kalyan_customer, true); assert.deepEqual(asha.data.kalyan_custnos, ['990101']);
+	assert.ok(asha.data.unfulfilled >= 1, 'one order not shipped (and her open query)'); assert.match(asha.data.unfulfilled_why.join(), /not yet shipped/);
+	assert.ok(asha.data.order_queries >= 1, 'she asked where her order is'); assert.ok(asha.data.sources.includes('email') && asha.data.sources.includes('orders') && asha.data.sources.includes('kalyan'));
+	assert.equal(asha.data.phone, '9876500001'); assert.equal(asha.data.orders.length, 3); assert.ok(asha.data.conversations.length >= 1);
+	const dev = await call('GET', `/api/people/${encodeURIComponent('dev.rb@example.com')}`);
+	assert.equal(dev.data.international, true, 'an international email'); assert.equal(dev.data.enquiries_no_order, true); assert.equal(dev.data.lifecycle, 'prospect');
+	assert.equal((await call('GET', `/api/people/${encodeURIComponent('newsletter@shop.example.com')}`)).status, 404, 'automated senders are not customers');
+	const list = async (p: Record<string, string>) => (await call('GET', `/api/people?${new URLSearchParams(p)}`)).data;
+	assert.ok((await list({ kind: 'both' })).rows.some((r: any) => r.email === 'asha.rb@gmail.com'));
+	assert.ok((await list({ kind: 'kalyan_only' })).rows.some((r: any) => r.email === 'kr.rb@example.com'));
+	assert.ok((await list({ international: 'yes' })).rows.every((r: any) => r.international));
+	assert.ok((await list({ ordersMin: '3' })).rows.every((r: any) => r.orders_count >= 3));
+	assert.ok((await list({ unfulfilled: 'yes' })).rows.some((r: any) => r.email === 'asha.rb@gmail.com'));
+	assert.ok((await list({ query: 'yes' })).rows.every((r: any) => r.order_queries > 0));
+	assert.equal((await list({ q: '990101' })).rows[0]?.email, 'asha.rb@gmail.com', 'search by Kalyan number');
+	assert.ok((await list({ lifecycle: 'lapsed' })).rows.some((r: any) => r.email === 'old.rb@example.com'));
+	assert.ok((await list({ renewal: 'due' })).rows.some((r: any) => r.email === 'asha.rb@gmail.com'));
+	const dash = await call('GET', '/api/people/dashboard');
+	assert.equal(dash.status, 200); assert.ok(dash.data.kpi.total >= 5); assert.ok(dash.data.kpi.both >= 1); assert.ok(dash.data.freq.length >= 1);
+	const exp = await call('GET', '/api/people?format=csv&kind=both');
+	assert.equal(exp.status, 200);
+	// marketing groups, messages filled in per person, do not contact
+	const segs = await call('GET', '/api/marketing/segments');
+	assert.ok(segs.data.length >= 12);
+	const kl = segs.data.find((s: any) => s.key === 'kalyan_lapsed'); assert.ok(kl.n >= 1);
+	const aud = await call('GET', '/api/marketing/segments/kalyan_lapsed/audience');
+	assert.ok(aud.data.rows.some((r: any) => r.email === 'kr.rb@example.com' && /990102/.test(r.mail_body) && /Kalyan Reader/.test(r.mail_body)), 'the message is filled in');
+	await call('PATCH', `/api/people/${encodeURIComponent('kr.rb@example.com')}`, { do_not_contact: true, tags: 'test tag, kalyan' });
+	assert.ok(!(await call('GET', '/api/marketing/segments/kalyan_lapsed/audience')).data.rows.some((r: any) => r.email === 'kr.rb@example.com'), 'do not contact is left out');
+	assert.ok((await list({ tag: 'test tag' })).rows.some((r: any) => r.email === 'kr.rb@example.com'));
+	const ed = await call('PUT', '/api/marketing/segments/loyal_buyers', { subject: 'Thank you {name}', body: 'Dear {name}, {orders} orders!', subject_hi: 'धन्यवाद', body_hi: 'आदरणीय {name}' });
+	assert.equal(ed.data.subject, 'Thank you {name}'); assert.equal(ed.data.edited, true);
+	const la = await call('GET', '/api/marketing/segments/loyal_buyers/audience');
+	assert.ok(la.data.rows.some((r: any) => r.email === 'asha.rb@gmail.com' && r.mail_body === 'Dear Asha Verma, 3 orders!'));
+	assert.equal((await call('PUT', '/api/marketing/segments/loyal_buyers', { reset: true })).data.edited, false);
+	const camp = await call('POST', '/api/marketing/campaigns', { segment: 'loyal_buyers' });
+	assert.equal(camp.status, 200); assert.ok(camp.data.audience >= 1);
+	assert.equal((await call('GET', '/api/marketing/campaigns')).data[0].segment, 'loyal_buyers');
+	assert.equal((await call('GET', '/api/marketing/segments/xyz/audience')).status, 404);
+	await q(`delete from orders where org_id=$1 and order_key in ('GPHO_990002','GPHO_990003','GPHO_990004')`, [orgId]);
+	await q(`delete from kalyan_subscribers where org_id=$1 and custno in ('990101','990102')`, [orgId]);
+	await q(`delete from customer_marketing where org_id=$1; delete from marketing_campaigns where org_id=$1`.split(';')[0], [orgId]);
+	await q(`delete from marketing_campaigns where org_id=$1`, [orgId]);
+}
+
 // ── book sizes and weights: a range per size, a book placed in it by pages; postage abroad as an estimate ──
 {
 	const { estimateGrams, SIZE_DEFAULTS } = await import('../server/master/sizeWeights');
@@ -1028,7 +1148,7 @@ await call('PATCH', '/api/settings', { settings: { replySignatureHi: '', replyLo
 	await q("update book_titles set weight_g=450 where org_id=$1 and code='9901'", [orgId]);
 	const pk = await priceTable(orgId, [{ code: '9901', qty: 2, qty_stated: true }], { kind: 'international', place: { country: 'USA' } as any });
 	assert.equal(pk.abroad!.grams, 1100, 'the books and 200 g of packing'); assert.equal(pk.abroad!.estimated, false);
-	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,852\.90/);
+	assert.match(tableText(pk, false), /Grand total \(amount to pay\)\s+2,240\.00/);
 	assert.match(tableText(pt, true), /लगभग/, 'the estimate in Hindi');
 	// staff can give the weighed parcel on the email; clearing it goes back to the estimate
 	const cAbroad = await send('kiran.rb@example.com', 'Kiran', 'Books to Canada', 'I live in Toronto, Canada. Please send code 9901 x 2. What is the postage?');

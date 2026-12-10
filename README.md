@@ -15,9 +15,11 @@ For every email that needs a reply, Gita Mail:
 * has Claude compose the reply from those facts, entirely in Hindi for a Hindi email and in English otherwise, with
   found facts **green** and missing ones **yellow**, and asks a **specific question** for each missing fact (answer it
   on the email, or once for every email as a standing answer);
-* puts prices in an editable **price table** in the email (Book | Quantity | Unit price | Total, then the grand total;
-  bulk orders add discount and postage) — prices only from the book list, availability only as Available /
-  Currently unavailable, never a quotation;
+* puts prices in a **price table** in the email (Book | Quantity | Unit price | Total, then the grand total;
+  discount and postage) — prices from the book list, availability only as Available / Currently unavailable, never a
+  quotation. Every figure in the table can be changed (quantity, unit price, line total, discount, postage, country,
+  parcel weight), then **Saved**, or **Finalised** to lock it. Postage: with any discount, extra at actual cost; with
+  no discount, free from ₹1,000 to ₹5,000; abroad, the India Post international tariff by weight;
 * lets you attach **standard documents**, give Claude **additional instructions** and **Recompose**, **Send** (30
   seconds to undo) or **Send later**. Nothing is ever sent automatically.
 
@@ -31,10 +33,11 @@ sent (you approve each change).
 | Section | What it holds |
 | --- | --- |
 | **Emails** | The list, and each email side by side: the reply on the left, the original email (as sent, with tables, Hindi and attachments) on the right; tabs for All, the groups, Bulk orders, Open questions, Needs review, Not for reply; search, filters and sorting on every column, saved views, keyboard shortcuts |
-| **Customer database** | Kalyan customers only, uploaded only: all customers (the complete file), current-year customers, a dashboard for each (new, renewed, came back, lost, retention, payments, subscriptions, tenure) and **Geo spread**: an India map by state with a year slider, state trends, cities and PIN areas; Excel/CSV downloads |
+| **Customer database** | One row per email address from orders, Kalyan dispatches and email: a **dashboard** of KPIs, every **customer** with filters (Kalyan, Gita Press, both, abroad, number of orders, not yet fulfilled, order queries, stage, value …), tags, notes and do-not-contact, Excel/CSV downloads, and **Targeted marketing**: 16 groups with a proposed English and Hindi message each, audience downloads with the message filled in, and a campaign log |
+| **Kalyan customers** | Kept separate, uploaded only: all customers (the complete file), current-year customers, a dashboard for each (new, renewed, came back, lost, retention, payments, subscriptions, tenure) and **Geo spread**: an India map by state with a year slider, state trends, cities and PIN areas; Excel/CSV downloads |
 | **Stock** | Branch stock and Gorakhpur main/retail/semi-finished: a dashboard, all the data (search, filter and sort any column, download), and uploads with a check summary and history |
 | **Tracking** | Book orders and Kalyan dispatches: dashboards (with maps by state), all the data, and uploads with a check summary and history |
-| **Admin → Master data** | A menu with a find box. Skills & Knowledge (with learning from sent replies), Documents (made in the Gita Press style), locations, Others (delivery partners, Kalyan subscription types and dispatch modes, order statuses), bank details, discount, freight, book list (Suchi PDF or Excel), book links, books (combined), sets, prices and postage (55 sets and combos, the price change log, book sizes and weights, Amazon ASINs, the India Post air parcel tariff with a calculator) |
+| **Admin → Master data** | A menu with a find box. Skills & Knowledge (with learning from sent replies), Documents (made in the Gita Press style), locations, Others (delivery partners, Kalyan subscription types and dispatch modes, order statuses), bank details, discount, freight, book list (Suchi PDF or Excel), book links, books (combined), sets, prices and postage (55 sets and combos, the price change log, book sizes and weights, Amazon ASINs, the India Post international tariff by weight with a calculator) |
 | **Settings** | A menu in two sections, with a find box. **Replies**: Signature and links, Questions and standing answers, Reply targets, AI. **System**: Email actions (read mail, analyse, re-analyse, learn, make documents, start again, delete emails), Organisation (with data protection), Mailboxes, Reading mail (sync window, Kalyan year and columns), Users and access, System status, Audit log |
 | **To decide** | My day and Mail Sage, kept as they were |
 

@@ -4,7 +4,7 @@
  * No customer is ever created from an email.
  */
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { MdDownload, MdSearch } from 'react-icons/md';
 import { api, qs } from '../api/client';
@@ -25,7 +25,7 @@ export default function KalyanCustomers() {
 	const tab = TABS.find((t) => t.v === sp.get('tab'))?.v || 'all';
 	return (
 		<>
-			<PageHead kw="Customer" rest="database" sub="Kalyan customers, uploaded only: the complete customer file and the current-year file. Uploads add and update by customer number and never delete; net new customers in a current-year upload are added to the master too. No customer is created from an email." />
+			<PageHead kw="Kalyan" rest="customers" sub={<>Kalyan customers, uploaded only and kept separate from the email-based <Link to="/customers">Customer database</Link>: the complete customer file and the current-year file. Uploads add and update by customer number and never delete; net new customers in a current-year upload are added to the master too. No customer is created from an email.</>} />
 			<div className="mb-16"><Segmented value={tab} options={TABS} onChange={(v) => setSp({ tab: v }, { replace: true })} /></div>
 			{tab === 'dashboard' ? <Dashboard onList={(t, p) => setSp({ tab: t, ...p })} /> : tab === 'geo' ? <Geo onList={(t, p) => setSp({ tab: t, ...p })} /> : <CustomerList tab={tab as 'all' | 'current'} />}
 		</>

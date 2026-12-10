@@ -11,12 +11,12 @@
  */
 import { one, q } from '../db';
 import { normCode } from '../master/books';
-import { getMaster, quoteTotals, round2 } from '../master/values';
+import { getMaster, postageRule, quoteTotals, round2, type PostageMode } from '../master/values';
 import { currentStock, matchBooks } from '../stock/stock';
 import { effectivePrices } from '../master/effectivePrice';
 import { ensureSkillData } from '../master/skillData';
 import { bookWeights } from '../master/sizeWeights';
-import { airParcelPostage, countryInText, tariffFor } from './postage';
+import { airParcelPostage, countryInText, intlTariffFor, tariffCharge, tariffFor } from './postage';
 import { BY_KEY, HQ_KEY, isAbroad, nearestBranch, type Place } from '../directory';
 
 export const PRICE_TOKEN = '{{PRICE_TABLE}}';
@@ -31,15 +31,36 @@ export interface PriceLine extends PriceItem {
 	parts?: SetPart[]; setKind?: string | null; weight: number | null; weightFrom?: 'book' | 'size' | null;
 	/** books (or sets, or packs) per carton, from the Suchi: bulk orders are packed in full cartons */
 	carton?: number | null;
+	/** the unit price was typed by staff in the price table */
+	handPrice?: boolean; listUnit?: number | null;
 }
+/** What staff changed by hand in the price table: unit prices, the discount and the postage. */
+export interface PriceOverrides {
+	units?: Record<string, number>;
+	discount?: { pct?: number | null; amount?: number | null } | null;
+	postage?: { mode: PostageMode; amount?: number | null } | null;
+	note?: string;
+	/** when the table is finalised: the unit prices, discount and postage as they were, so later master-data changes do not move them */
+	frozen?: { units: Record<string, number>; discount: { amount: number; label: string; pct: number } | null; postage: { mode: PostageMode; amount: number | null } | null } | null;
+}
+export type PriceStatus = 'draft' | 'saved' | 'final';
 /** estimated: some weights come from the book sizes (Master data → Book sizes and weights), so the postage is "about". */
-export interface Abroad { country: string | null; tariffCountry: string | null; grams: number | null; weighed: boolean; estimated: boolean; given: boolean; parcels: number; postage: number | null; net: number | null; gst: number | null; gstPct: number; missingWeights: string[] }
+export interface Abroad {
+	country: string | null; tariffCountry: string | null; grams: number | null; weighed: boolean; estimated: boolean; given: boolean; parcels: number; postage: number | null; net: number | null; gst: number | null; gstPct: number; missingWeights: string[];
+	/** which tariff: the India Post international tariff by weight, or the older air parcel rate (a country missing from the new one) */
+	source?: 'tariff' | 'air_parcel' | 'hand'; service?: string | null; packages?: number; band?: number | null; notAvailable?: boolean;
+}
 export interface PriceTable {
 	lines: PriceLine[];
 	kind: 'retail' | 'bulk' | 'international';
 	bookValue: number; discount: { pct: number; amount: number; label: string } | null; postage: number | null; total: number | null;
 	missing: string[]; unmatched: string[]; defaultQty: string[]; stockAsOf: string | null; edited: boolean;
 	abroad?: Abroad;
+	/** charge: the amount in postage; free; actuals: extra, at actual cost (not in the total) */
+	postageMode: PostageMode | null; postageWhy: string; postageHand?: boolean; discountHand?: boolean;
+	/** the net after discount, before postage */
+	net: number;
+	status: PriceStatus; finalAt?: string | null; overrides?: PriceOverrides; note?: string;
 }
 
 const clampQty = (n: unknown) => Math.max(1, Math.min(100000, Math.round(Number(n) || 1)));
@@ -158,7 +179,8 @@ export async function searchBooks(orgId: number, text: string, limit = 12) {
  * named; it is available when every book is (Gorakhpur main + retail stock, copies taken into account) or when stock
  * is held under the set code itself. Abroad, India Post air parcel postage (with GST) is worked out from the weights.
  */
-export async function priceTable(orgId: number, input: PriceItem[], opts: { kind: PriceTable['kind']; place?: Place; edited?: boolean; unmatched?: string[]; parcelGrams?: number | null }): Promise<PriceTable> {
+export async function priceTable(orgId: number, input: PriceItem[], opts: { kind: PriceTable['kind']; place?: Place; edited?: boolean; unmatched?: string[]; parcelGrams?: number | null; overrides?: PriceOverrides | null; status?: PriceStatus; finalAt?: string | null }): Promise<PriceTable> {
+	const ov: PriceOverrides = opts.overrides || {};
 	await ensureSkillData(orgId);
 	const items = input.map((i) => ({ ...i, code: normCode(i.code), qty: clampQty(i.qty) })).filter((i) => i.code).slice(0, 200);
 	const sets = new Map((await q<any>('select set_code, codes, copies, kind, title_en, title_hi from book_sets where org_id=$1', [orgId])).map((x) => [x.set_code, x]));
@@ -209,28 +231,73 @@ export async function priceTable(orgId: number, input: PriceItem[], opts: { kind
 			links: [m?.gitapress_url, m?.amazon_url].filter(Boolean), weight: weights.get(i.code)?.grams ?? null, weightFrom: weights.get(i.code)?.from ?? null, carton: m?.carton || null,
 		};
 	});
+	// prices typed by staff in the table win over the book list; a final table keeps the prices it was finalised with
+	const frozen = opts.status === 'final' ? ov.frozen || null : null;
+	for (const l of lines) {
+		const hand = ov.units?.[l.code];
+		const kept = frozen?.units?.[l.code];
+		if (typeof hand === 'number' && hand >= 0) { l.listUnit = l.unit; l.unit = round2(hand); l.total = round2(hand * l.qty); l.priceFrom = 'set by hand'; l.handPrice = true; }
+		else if (typeof kept === 'number') { l.listUnit = l.unit; l.unit = kept; l.total = round2(kept * l.qty); l.priceFrom = 'final price'; }
+	}
 	const missing = lines.filter((l) => l.unit === null).map((l) => l.code);
 	const bookValue = round2(lines.reduce((a, l) => a + (l.total || 0), 0));
 	const freight = await getMaster(orgId, 'freight');
 	const t = quoteTotals(await getMaster(orgId, 'discount'), freight, bookValue, { discount: opts.kind === 'bulk', international: opts.kind === 'international' });
+	// the discount: the slab for a bulk order, or what staff set (a percentage or an amount, on any table)
+	let discount: PriceTable['discount'] = opts.kind === 'bulk' ? { pct: t.discount.pct, amount: t.discount.amount, label: t.discount.label } : null;
+	const dh = ov.discount;
+	if (dh && (dh.amount != null || dh.pct != null)) {
+		const amount = dh.amount != null ? Math.min(bookValue, Math.max(0, Number(dh.amount))) : round2(bookValue * Math.min(100, Math.max(0, Number(dh.pct))) / 100);
+		const pct = dh.pct != null ? Number(dh.pct) : bookValue ? round2((amount / bookValue) * 100) : 0;
+		discount = { pct, amount: round2(amount), label: dh.pct != null ? `${pct}%` : 'special discount' };
+	}
+	if (frozen && !(dh && (dh.amount != null || dh.pct != null))) discount = frozen.discount ? { ...frozen.discount } : opts.kind === 'bulk' ? { pct: 0, amount: 0, label: 'No discount' } : null;
+	const discAmount = discount?.amount || 0;
+	const net = round2(bookValue - discAmount);
+	// postage within India: the two rules (a discount → at actuals; no discount, ₹1,000–5,000 → free), or what staff set
+	let postageMode: PostageMode | null = null, postage: number | null = null, postageWhy = '';
+	if (opts.kind !== 'international') {
+		const r = postageRule(freight, bookValue, discAmount);
+		postageMode = r.mode; postage = r.amount; postageWhy = r.why;
+	}
 	let abroad: Abroad | undefined;
 	if (opts.kind === 'international') {
 		const country = opts.place?.country || null;
-		const tariff = await tariffFor(orgId, country);
 		const missingWeights = lines.filter((l) => !l.weight).map((l) => l.code);
 		const weighed = !missingWeights.length && lines.length > 0;
 		const grams = opts.parcelGrams && opts.parcelGrams > 0 ? opts.parcelGrams : weighed ? lines.reduce((a, l) => a + l.weight! * l.qty, 0) + (freight.packingGrams || 0) : null;
-		const gstPct = Number(freight.intlGstPct ?? 18);
-		const r = tariff && grams ? airParcelPostage(tariff, grams, gstPct) : null;
 		const estimated = !(opts.parcelGrams && opts.parcelGrams > 0) && weighed && lines.some((l) => l.weightFrom === 'size');
-		abroad = { country, tariffCountry: tariff?.country || null, grams, weighed: !!opts.parcelGrams || weighed, estimated, given: !!(opts.parcelGrams && opts.parcelGrams > 0), parcels: r?.parcels || 0, postage: r?.total ?? null, net: r?.net ?? null, gst: r?.gst ?? null, gstPct, missingWeights };
+		const base = { country, grams, weighed: !!opts.parcelGrams || weighed, estimated, given: !!(opts.parcelGrams && opts.parcelGrams > 0), missingWeights };
+		// the India Post international tariff by weight; the old air parcel rate only when the country is not in it
+		const it = await intlTariffFor(orgId, country);
+		if (it) {
+			const gstPct = Number(freight.intlTariffGstPct ?? 0);
+			const r = grams ? tariffCharge(it, grams) : null;
+			const gst = r?.charge != null ? round2((r.charge * gstPct) / 100) : null;
+			abroad = { ...base, tariffCountry: it.country, parcels: r?.shipments.length || 0, packages: r?.packages || 0, service: r?.services.join(' + ') || null, band: r?.shipments.length === 1 ? r.shipments[0].band : null,
+				postage: r?.charge != null ? round2(r.charge + (gst || 0)) : null, net: r?.charge ?? null, gst, gstPct, source: 'tariff', notAvailable: !!r && !r.available };
+		} else {
+			const tariff = await tariffFor(orgId, country);
+			const gstPct = Number(freight.intlGstPct ?? 18);
+			const r = tariff && grams ? airParcelPostage(tariff, grams, gstPct) : null;
+			abroad = { ...base, tariffCountry: tariff?.country || null, parcels: r?.parcels || 0, postage: r?.total ?? null, net: r?.net ?? null, gst: r?.gst ?? null, gstPct, source: 'air_parcel', service: tariff ? 'Air Parcel' : null };
+		}
+		postage = abroad.postage; postageMode = postage === null ? null : 'charge';
 	}
-	const total = missing.length ? null : opts.kind === 'international' ? (abroad?.postage !== null && abroad?.postage !== undefined ? round2(bookValue + abroad.postage) : null) : t.total;
+	const ph = ov.postage || (frozen?.postage ? frozen.postage : null);
+	if (ph && ['charge', 'free', 'actuals'].includes(ph.mode)) {
+		postageMode = ph.mode;
+		postage = ph.mode === 'free' ? 0 : ph.mode === 'actuals' ? null : Math.max(0, round2(Number(ph.amount) || 0));
+		postageWhy = ov.postage ? 'set by hand' : 'as finalised';
+		if (abroad && ov.postage) { abroad.postage = postage; abroad.source = 'hand'; abroad.estimated = false; }
+		else if (abroad) abroad.postage = postage;
+	}
+	const postageKnown = postageMode === 'actuals' || postageMode === 'free' || postage !== null;
+	const total = missing.length || !postageKnown ? null : round2(net + (postageMode === 'actuals' ? 0 : postage || 0));
 	return {
-		lines, kind: opts.kind, bookValue,
-		discount: opts.kind === 'bulk' ? { pct: t.discount.pct, amount: t.discount.amount, label: t.discount.label } : null,
-		postage: opts.kind === 'international' ? abroad?.postage ?? null : t.postage, total,
+		lines, kind: opts.kind, bookValue, discount, postage, total, net, postageMode, postageWhy, postageHand: !!ov.postage, discountHand: !!(dh && (dh.amount != null || dh.pct != null)),
 		missing, unmatched: opts.unmatched || [], defaultQty: lines.filter((l) => !l.qty_stated).map((l) => l.code), stockAsOf: cur.asOf[HQ_KEY] || null, edited: !!opts.edited, abroad,
+		status: opts.status || 'draft', finalAt: opts.finalAt || null, overrides: ov, note: ov.note || undefined,
 	};
 }
 
@@ -249,22 +316,44 @@ export function tableRows(t: PriceTable, hindi: boolean) {
 		: `\n${L('Books', 'पुस्तकें')}: ${l.parts.map((x) => `${x.code} ${name(x)}${x.copies > 1 ? ` ×${x.copies}` : ''}`).join('; ')}`;
 	const body = t.lines.map((l) => [`${name(l)} (${L('code', 'कोड')} ${l.code})${partsText(l)}`, String(l.qty), l.unit === null ? L('to confirm', 'पुष्टि होनी है') : money(l.unit), l.total === null ? '' : money(l.total)]);
 	const foot: string[][] = [];
-	const ab = t.abroad;
-	const extra = (t.discount && t.discount.amount) || (t.postage !== null && t.kind !== 'international') || (t.kind === 'international' && ab?.postage !== null && ab?.postage !== undefined);
-	if (extra) foot.push([L('Books total', 'पुस्तकों का मूल्य'), '', '', money(t.bookValue)]);
-	if (t.discount && t.discount.amount) foot.push([`${L('Discount', 'छूट')} (${t.discount.label})`, '', '', `− ${money(t.discount.amount)}`]);
-	if (t.postage !== null && t.kind !== 'international') foot.push([L('Postage', 'डाक खर्च'), '', '', t.postage === 0 ? L('Free', 'निःशुल्क') : money(t.postage)]);
-	const est = t.kind === 'international' && !!ab?.estimated && ab.postage !== null;
-	const about = (v: string) => (est ? `${L('about', 'लगभग')} ${v}` : v);
-	if (t.kind === 'international' && ab && ab.postage !== null) {
-		const kg = ab.grams ? `${est ? L('about ', 'लगभग ') : ''}${(ab.grams / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : '';
-		const note = est ? L('; estimated from the book sizes, confirmed at dispatch', '; पुस्तकों के आकार से अनुमानित, भेजते समय पक्का होगा') : '';
-		foot.push([L(`Postage by India Post air parcel to ${ab.tariffCountry} (${kg}${ab.parcels > 1 ? `, ${ab.parcels} parcels` : ''}, incl. ${ab.gstPct}% GST${note})`, `इंडिया पोस्ट एयर पार्सल डाक व्यय — ${ab.tariffCountry} (${kg}${ab.parcels > 1 ? `, ${ab.parcels} पार्सल` : ''}, ${ab.gstPct}% जीएसटी सहित${note})`), '', '', about(money(ab.postage))]);
-	}
-	const grand = est ? L('Grand total (about; postage confirmed at dispatch)', 'कुल देय राशि (लगभग; डाक व्यय भेजते समय पक्का होगा)')
-		: t.kind === 'bulk' || extra ? L('Grand total (amount to pay)', 'कुल देय राशि') : L('Grand total', 'कुल योग');
-	foot.push([grand, '', '', t.total === null ? L('to confirm', 'पुष्टि होनी है') : about(money(t.total))]);
+	for (const [a, b] of footRows(t, hindi)) foot.push([a, '', '', b]);
 	return { head, body, foot };
+}
+
+/**
+ * The lines under the books, in the reader's language: books total, discount, postage (an amount, free, or extra at
+ * actual cost), postage abroad by the India Post tariff, and the grand total. Shared with the screen (PriceTableView).
+ */
+export function footRows(t: Pick<PriceTable, 'kind' | 'bookValue' | 'discount' | 'postage' | 'postageMode' | 'total' | 'abroad'> & { note?: string }, hindi: boolean): [string, string][] {
+	const L = (en: string, hi: string) => (hindi ? hi : en);
+	const foot: [string, string][] = [];
+	const ab = t.abroad;
+	const intl = t.kind === 'international';
+	const actuals = t.postageMode === 'actuals';
+	const hasPost = intl ? ab?.postage != null || actuals : t.postageMode !== null;
+	const extra = !!(t.discount && t.discount.amount) || hasPost;
+	if (extra) foot.push([L('Books total', 'पुस्तकों का मूल्य'), money(t.bookValue)]);
+	if (t.discount && t.discount.amount) foot.push([`${L('Discount', 'छूट')} (${t.discount.label})`, `− ${money(t.discount.amount)}`]);
+	const est = intl && !!ab?.estimated && ab?.postage != null && ab?.source !== 'hand';
+	const about = (v: string) => (est ? `${L('about', 'लगभग')} ${v}` : v);
+	if (actuals) foot.push([L('Postage (extra, at actual cost; we will confirm the amount at dispatch)', 'डाक व्यय (अतिरिक्त, वास्तविक खर्च के अनुसार; भेजते समय राशि बताई जाएगी)'), L('at actuals', 'वास्तविक')]);
+	else if (!intl && t.postageMode !== null) foot.push([L('Postage', 'डाक खर्च'), t.postage === 0 ? L('Free', 'निःशुल्क') : money(t.postage)]);
+	else if (intl && ab && ab.postage != null) {
+		if (ab.source === 'hand') foot.push([L(`Postage to ${ab.tariffCountry || ab.country || 'your country'}`, `डाक व्यय — ${ab.tariffCountry || ab.country || ''}`), ab.postage === 0 ? L('Free', 'निःशुल्क') : money(ab.postage)]);
+		else {
+			const kg = ab.grams ? `${est ? L('about ', 'लगभग ') : ''}${(ab.grams / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg` : '';
+			const note = est ? L('; estimated from the book sizes, confirmed at dispatch', '; पुस्तकों के आकार से अनुमानित, भेजते समय पक्का होगा') : '';
+			const gst = ab.gstPct ? L(`, incl. ${ab.gstPct}% GST`, `, ${ab.gstPct}% जीएसटी सहित`) : '';
+			const svc = ab.source === 'tariff' ? `India Post${ab.service ? ` ${ab.service}` : ''}` : 'India Post air parcel';
+			const pk = ab.source === 'tariff' ? ((ab.packages || 0) > 1 ? L(`, ${ab.packages} packages`, `, ${ab.packages} पैकेट`) : '') : ab.parcels > 1 ? L(`, ${ab.parcels} parcels`, `, ${ab.parcels} पार्सल`) : '';
+			foot.push([L(`Postage by ${svc} to ${ab.tariffCountry} (${kg}${pk}${gst}${note})`, `${svc} डाक व्यय — ${ab.tariffCountry} (${kg}${pk}${gst}${note})`), about(money(ab.postage))]);
+		}
+	}
+	const grand = actuals ? L('Grand total for the books (postage extra, at actual cost)', 'पुस्तकों की कुल देय राशि (डाक व्यय अतिरिक्त, वास्तविक)')
+		: est ? L('Grand total (about; postage confirmed at dispatch)', 'कुल देय राशि (लगभग; डाक व्यय भेजते समय पक्का होगा)')
+		: t.kind === 'bulk' || extra ? L('Grand total (amount to pay)', 'कुल देय राशि') : L('Grand total', 'कुल योग');
+	foot.push([grand, t.total === null ? L('to confirm', 'पुष्टि होनी है') : about(money(t.total))]);
+	return foot;
 }
 
 /** Plain-text table for the text part of the email. */
@@ -300,14 +389,14 @@ export const kindFor = (group: string): PriceTable['kind'] => (group === 'bulk_o
 
 /** The price table for a conversation as it stands (edited items, or what the reader asked for). */
 export async function conversationTable(conversationId: number): Promise<{ table: PriceTable; hindi: boolean } | null> {
-	const c = await one<any>('select org_id, primary_group, price_items, price_unmatched, price_items_edited, reader_language, ai_extract, answers from conversations where id=$1', [conversationId]);
+	const c = await one<any>('select org_id, primary_group, price_items, price_unmatched, price_items_edited, price_overrides, price_status, price_final_at, reader_language, ai_extract, answers from conversations where id=$1', [conversationId]);
 	if (!c || !Array.isArray(c.price_items)) return null;
 	const place: Place = { city: c.answers?.location || c.ai_extract?.customer?.city || null, pin: c.ai_extract?.customer?.pin || null, country: c.answers?.country || c.ai_extract?.customer?.country || null };
 	if (!place.country && kindFor(c.primary_group) === 'international') {
 		const mail = await q<any>("select subject, coalesce(body_clean, body_text, '') as body from emails where conversation_id=$1 and direction='inbound' and not is_duplicate order by sent_at desc limit 5", [conversationId]);
 		place.country = countryInText(mail.map((e) => `${e.subject}\n${e.body}`).reverse().join('\n\n').slice(0, 4000));
 	}
-	const table = await priceTable(c.org_id, c.price_items, { kind: kindFor(c.primary_group), place, edited: c.price_items_edited, unmatched: Array.isArray(c.price_unmatched) ? c.price_unmatched : [], parcelGrams: parseGrams(c.answers?.parcel_weight) });
+	const table = await priceTable(c.org_id, c.price_items, { kind: kindFor(c.primary_group), place, edited: c.price_items_edited, unmatched: Array.isArray(c.price_unmatched) ? c.price_unmatched : [], parcelGrams: parseGrams(c.answers?.parcel_weight), overrides: c.price_overrides || {}, status: c.price_status || 'draft', finalAt: c.price_final_at ? new Date(c.price_final_at).toISOString() : null });
 	return { table, hindi: c.reader_language === 'hi' };
 }
 
@@ -317,4 +406,11 @@ export function parseGrams(v: unknown): number | null {
 	if (!m) return null;
 	const n = Number(m[1]) * (m[2] ? 1000 : 1);
 	return n > 0 && n < 500000 ? Math.round(n) : null;
+}
+
+/** What a final table keeps: every unit price, the discount and the postage as they are now. */
+export function freezeOf(t: PriceTable): NonNullable<PriceOverrides['frozen']> {
+	const units: Record<string, number> = {};
+	for (const l of t.lines) if (l.unit !== null && !l.handPrice) units[l.code] = l.unit;
+	return { units, discount: t.discount && t.discount.amount ? { amount: t.discount.amount, label: t.discount.label, pct: t.discount.pct } : null, postage: t.postageMode ? { mode: t.postageMode, amount: t.postageMode === 'charge' ? t.postage : t.postageMode === 'free' ? 0 : null } : null };
 }

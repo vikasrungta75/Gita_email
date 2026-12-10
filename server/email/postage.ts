@@ -1,4 +1,11 @@
 /**
+ * Postage abroad. Since December 2026 Gita Mail uses the India Post international tariff by weight
+ * (International_Postal_Tariff.xlsx): for every country and every 100 g band up to 100 kg, the delivery charge to add,
+ * the number of packages and the service (ITPS, EMS or Air Parcel). A parcel heavier than the table goes as more
+ * than one shipment of the heaviest band. A country marked "Not available" (Pakistan) cannot be quoted.
+ *
+ * The older tariff below (air parcel, per 250 g, plus GST) is kept only for countries missing from the new table.
+ *
  * India Post international air parcel postage (from the Gita Press operations skill: indiapost.gov.in tariff, the
  * same as Post Office Regulations 2024, Schedule III Table VI). Rates are per destination country, per 250 g:
  * postage = first 250 g + each further 250 g or part. GST (18%) is added. A parcel can weigh at most 20 kg, so a
@@ -32,7 +39,7 @@ export function countryInText(text: string): string | null {
 	const found = new Set(NAMED.filter(([re]) => re.test(text)).map(([, c]) => c));
 	return found.size === 1 ? [...found][0] : null;
 }
-const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 export async function tariffFor(orgId: number, country: string | null | undefined, service = 'air_parcel') {
 	if (!country) return null;
@@ -51,4 +58,36 @@ export function airParcelPostage(t: { first: number; additional: number; slab_g?
 	const net = parcels.reduce((a, w) => a + one(w), 0);
 	const gst = Math.round(net * gstPct) / 100;
 	return { parcels: parcels.length, net, gst, total: Math.round((net + gst) * 100) / 100 };
+}
+
+// ── The India Post international tariff by weight (100 g bands) ─────────────────────────────────────────────
+export interface TariffBand { top_g: number; charge: number | null; packages: number; service: string | null }
+export interface IntlTariff { country: string; post_name: string | null; bands: TariffBand[] }
+
+/** The tariff for a country, found by the name in the sheet, the India Post name, or a common name (USA, UK, UAE …). */
+export async function intlTariffFor(orgId: number, country: string | null | undefined): Promise<IntlTariff | null> {
+	if (!country) return null;
+	const names = await q<any>('select distinct country, post_name from intl_tariff where org_id=$1', [orgId]);
+	const w = norm(country), a = norm(ALIASES[w] || country);
+	const hit = names.find((r) => [w, a].includes(norm(r.country)) || [w, a].includes(norm(r.post_name || '')))
+		|| names.find((r) => norm(r.country).startsWith(w) || norm(r.post_name || '').startsWith(w));
+	if (!hit) return null;
+	const bands = await q<any>('select top_g, charge::float as charge, packages, service from intl_tariff where org_id=$1 and country=$2 order by top_g', [orgId, hit.country]);
+	return bands.length ? { country: hit.country, post_name: hit.post_name, bands } : null;
+}
+
+export interface TariffCharge { grams: number; charge: number | null; shipments: { grams: number; band: number; charge: number | null; packages: number; service: string | null }[]; packages: number; services: string[]; available: boolean }
+/** The charge for a weight: the smallest band at or above it; above the top band, several shipments of the top band and the rest. */
+export function tariffCharge(t: IntlTariff, grams: number): TariffCharge {
+	const max = t.bands[t.bands.length - 1].top_g;
+	const parts: number[] = [];
+	let left = Math.max(1, Math.round(grams));
+	while (left > 0) { const w = Math.min(left, max); parts.push(w); left -= w; }
+	const shipments = parts.map((w) => { const b = t.bands.find((x) => x.top_g >= w)!; return { grams: w, band: b.top_g, charge: b.charge, packages: b.packages, service: b.service }; });
+	const available = shipments.every((s) => s.charge !== null);
+	return {
+		grams: Math.round(grams), shipments, available,
+		charge: available ? Math.round(shipments.reduce((a, s) => a + (s.charge || 0), 0) * 100) / 100 : null,
+		packages: shipments.reduce((a, s) => a + s.packages, 0), services: [...new Set(shipments.map((s) => s.service).filter(Boolean) as string[])],
+	};
 }

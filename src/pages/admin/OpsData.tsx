@@ -1,7 +1,7 @@
 /**
  * Master data → Sets, prices and postage: what replies use from the Gita Press operations playbook.
  * Sets and combos (one line in the price table, available when every book is), the price change log (the latest
- * dated price wins), book weights and the India Post air parcel tariff (postage abroad, with GST). Each can be
+ * dated price wins), book weights and the India Post international tariff by weight (postage abroad). Each can be
  * replaced by uploading its workbook.
  */
 import { useRef, useState } from 'react';
@@ -39,7 +39,9 @@ export default function OpsData() {
 	const { data, isLoading } = useQuery({ queryKey: ['master-ops'], queryFn: () => api('/master/ops') });
 	const done = (msg: string) => () => { qc.invalidateQueries({ queryKey: ['master-ops'] }); toast(msg); };
 	const [setFilter, setSetFilter] = useState('');
-	const [calc, setCalc] = useState({ country: 'United States of America', grams: '1000' });
+	const [calc, setCalc] = useState({ country: 'USA', grams: '1000' });
+	const [band, setBand] = useState<string>('');
+	const bands = useQuery({ queryKey: ['tariff-bands', band], enabled: !!band, queryFn: () => api(`/master/ops/tariff/${encodeURIComponent(band)}`) });
 	const countries = useQuery({ queryKey: ['master-ops-countries'], queryFn: () => api('/master/ops/countries') });
 	const postage = useQuery({
 		queryKey: ['postage', calc.country, calc.grams], enabled: !!calc.country && Number(calc.grams) > 0,
@@ -97,22 +99,30 @@ export default function OpsData() {
 						<tbody>{data.weights.list.map((w: any) => <tr key={w.code}><td className="mono small">{w.code}</td><td className="small">{w.name}</td><td className="num small">{w.weight_g} g</td></tr>)}</tbody></table></div>
 				</Card>
 				<Card title="India Post postage abroad" accent={COLORS.navy}
-					sub={`Air parcel tariff for ${data.tariff.countries} countries (per 250 g, before GST), from the India Post website and Post Office Regulations 2024. ${data.abroad.gstPct}% GST is added; packing ${data.abroad.packingGrams} g (change both under Freight charges).`}
-					actions={manager && <UploadButton path="/master/ops/tariff/upload" label="Upload the tariff" onDone={(r) => done(`${r.countries} countries loaded`)()} />}>
+					sub={`India Post international tariff by weight: ${data.tariff.countries} countries, ${(data.tariff.bands?.n || 0).toLocaleString('en-IN')} bands of 100 g up to ${((data.tariff.bands?.top || 0) / 1000).toLocaleString('en-IN')} kg, each with the delivery charge to add, the number of packages and the service (${(data.tariff.services || []).map((x: any) => x.service).join(', ')}). ${data.abroad.tariffGstPct ? `${data.abroad.tariffGstPct}% GST is added; ` : 'No GST is added on top (change under Freight charges); '}packing ${data.abroad.packingGrams} g is added to the books. ${data.tariff.notAvailable?.length ? `Not available: ${data.tariff.notAvailable.join(', ')}.` : ''}${data.tariff.updated ? ` Loaded ${fmtDate(data.tariff.updated)}.` : ''}`}
+					actions={manager && <UploadButton path="/master/ops/tariff/upload" label="Upload the tariff" onDone={(r) => done(`${r.countries} countries loaded${r.bands ? ` (${r.bands.toLocaleString('en-IN')} weight bands)` : ''}`)()} />}>
 					<div className="small mb-8"><MdCalculate /> <b>Postage calculator</b></div>
 					<div className="row gap-8 wrap">
 						<select className="input sm" style={{ width: 'auto', maxWidth: 260 }} value={calc.country} onChange={(e) => setCalc({ ...calc, country: e.target.value })} aria-label="Country">
-							{(countries.data || []).map((c: any) => <option key={c.country} value={c.country}>{c.country}</option>)}
+							{(countries.data || []).map((c: any) => <option key={c.country} value={c.country}>{c.country}{c.post_name && c.post_name !== c.country ? ` (${c.post_name})` : ''}</option>)}
 						</select>
 						<input className="input sm" type="number" style={{ width: 120 }} value={calc.grams} onChange={(e) => setCalc({ ...calc, grams: e.target.value })} aria-label="Weight in grams" /> <span className="small">g</span>
+						<button className="btn ghost sm" onClick={() => setBand(band === calc.country ? '' : calc.country)}>{band === calc.country ? 'Hide' : 'See'} every band</button>
 					</div>
-					{postage.data && (
+					{postage.data && postage.data.available === false && <div className="small mt-12" style={{ color: 'var(--red)' }}>India Post does not deliver to {postage.data.country} at present (Not available).</div>}
+					{postage.data && postage.data.available !== false && (
 						<div className="postage-result mt-12">
-							<div className="xs faint">India Post air parcel to {postage.data.country}, {Number(postage.data.grams).toLocaleString('en-IN')} g{postage.data.parcels > 1 ? ` in ${postage.data.parcels} parcels` : ''}</div>
-							<div className="row gap-16 mt-4"><span className="small">Postage {inr(postage.data.net)}</span><span className="small">GST {inr(postage.data.gst)}</span><b>Total {inr(postage.data.total)}</b></div>
+							<div className="xs faint">{postage.data.source === 'tariff' ? `India Post ${(postage.data.services || []).join(' + ')}` : 'India Post air parcel (old tariff)'} to {postage.data.country}, {Number(postage.data.grams).toLocaleString('en-IN')} g{postage.data.packages > 1 ? `, ${postage.data.packages} packages` : postage.data.parcels > 1 ? ` in ${postage.data.parcels} parcels` : ''}</div>
+							<div className="row gap-16 mt-4"><span className="small">Charge {inr(postage.data.net)}</span>{postage.data.gst ? <span className="small">GST {inr(postage.data.gst)}</span> : null}<b>Total {inr(postage.data.total)}</b></div>
 						</div>
 					)}
 					{postage.error && <div className="xs mt-8" style={{ color: 'var(--red)' }}>{(postage.error as any).message}</div>}
+					{band && bands.data && (
+						<div className="table-wrap mt-12" style={{ maxHeight: 280 }}><table className="table">
+							<thead><tr><th className="num">Up to</th><th className="num">Charge</th><th className="num">Packages</th><th>Service</th></tr></thead>
+							<tbody>{bands.data.bands.map((b: any) => <tr key={b.top_g}><td className="num small">{b.top_g >= 1000 ? `${(b.top_g / 1000).toLocaleString('en-IN')} kg` : `${b.top_g} g`}</td><td className="num small">{b.charge === null ? 'Not available' : inr(b.charge)}</td><td className="num small">{b.packages}</td><td className="small">{b.service || '–'}</td></tr>)}</tbody>
+						</table></div>
+					)}
 				</Card>
 			</div>
 		</div>

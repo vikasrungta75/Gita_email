@@ -183,9 +183,16 @@ function Freight({ data }: { data: any }) {
 	if (!f) return <Loader />;
 	const m = can('manager');
 	const set = (i: number, k: string, v: string) => setF({ ...f, slabs: f.slabs.map((s: any, j: number) => (j === i ? { ...s, [k]: Number(v) } : s)) });
-	const post = (v: number) => (f.freeAbove !== null && f.freeAbove !== '' && v > Number(f.freeAbove) ? 0 : ([...f.slabs].sort((a, b) => a.to - b.to).find((s: any) => v <= s.to)?.postage ?? f.slabs.at(-1)?.postage));
+	const fa = f.freeAbove === null || f.freeAbove === '' ? null : Number(f.freeAbove);
+	const ft = f.freeTo === null || f.freeTo === '' ? null : Number(f.freeTo ?? 5000);
+	const post = (v: number, disc = false): string => {
+		if (disc && f.actualsWithDiscount !== false) return 'at actuals';
+		if (fa !== null && v > fa && (ft === null || v < ft)) return 'free';
+		if (ft !== null && v >= ft) return 'at actuals';
+		return inr([...f.slabs].sort((a, b) => a.to - b.to).find((s: any) => v <= s.to)?.postage ?? f.slabs.at(-1)?.postage);
+	};
 	return (
-		<Card title="Freight charges (postage within India)" sub="Postage by book value, before any discount. Checked against 3,015 real orders: every order up to ₹1,000 matches these slabs and every order above ₹1,000 shipped free." accent={COLORS.amber}>
+		<Card title="Freight charges (postage within India)" sub="Postage by book value, before any discount. Rule 1: whenever a discount is given, postage is extra at actual cost. Rule 2: with no discount, an order above the first figure and below the second ships free; up to the first figure the slabs apply." accent={COLORS.amber}>
 			<div className="table-wrap"><table className="table">
 				<thead><tr><th>Book value up to (₹)</th><th>Postage (₹)</th><th /></tr></thead>
 				<tbody>{f.slabs.map((s: any, i: number) => (
@@ -194,14 +201,19 @@ function Freight({ data }: { data: any }) {
 				))}</tbody>
 			</table></div>
 			<div className="grid g-2 mt-8">
-				<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
 				<div className="grid g-2">
-					<div className="field"><label>GST on postage abroad (%)</label><input className="input" type="number" disabled={!m} value={f.intlGstPct ?? 18} onChange={(e) => setF({ ...f, intlGstPct: e.target.value })} /><span className="hint">Added to the India Post air parcel rate in replies abroad.</span></div>
+					<div className="field"><label>Free postage above (₹)</label><input className="input" type="number" disabled={!m} value={f.freeAbove ?? ''} onChange={(e) => setF({ ...f, freeAbove: e.target.value === '' ? null : Number(e.target.value) })} /></div>
+					<div className="field"><label>…and below (₹)</label><input className="input" type="number" disabled={!m} value={f.freeTo ?? ''} placeholder="no limit" onChange={(e) => setF({ ...f, freeTo: e.target.value === '' ? null : Number(e.target.value) })} /><span className="hint">From this value, with no discount, postage is at actual cost.</span></div>
+				</div>
+				<label className="row gap-8 small"><input type="checkbox" disabled={!m} checked={f.actualsWithDiscount !== false} onChange={(e) => setF({ ...f, actualsWithDiscount: e.target.checked })} /> With any discount, postage is extra at actual cost</label>
+				<div className="grid g-2">
+					<div className="field"><label>GST on the India Post tariff (%)</label><input className="input" type="number" disabled={!m} value={f.intlTariffGstPct ?? 0} onChange={(e) => setF({ ...f, intlTariffGstPct: e.target.value })} /><span className="hint">Added on top of the charge in the India Post international tariff (0 when the sheet's charge is the full amount to add).</span></div>
+					<div className="field"><label>GST on the old air parcel rate (%)</label><input className="input" type="number" disabled={!m} value={f.intlGstPct ?? 18} onChange={(e) => setF({ ...f, intlGstPct: e.target.value })} /><span className="hint">Only for a country missing from the new tariff.</span></div>
 					<div className="field"><label>Packing weight per parcel (g)</label><input className="input" type="number" disabled={!m} value={f.packingGrams ?? 200} onChange={(e) => setF({ ...f, packingGrams: e.target.value })} /><span className="hint">Added to the books' weight before the postage is worked out.</span></div>
 				</div>
 				<div className="xs faint">Postage abroad is worked out from the India Post tariff and the book weights: Master data → Sets, prices and postage.</div>
 			</div>
-			<div className="xs faint">Check: {[100, 101, 700, 1000, 1001].map((v) => `${inr(v)} → ${post(v) === 0 ? 'free' : inr(post(v))}`).join(' · ')}</div>
+			<div className="xs faint">Check: {[100, 700, 1000, 1001, 4999, 5000].map((v) => `${inr(v)} → ${post(v)}`).join(' · ')} · any order with a discount → {post(3000, true)}</div>
 			{m && <div className="row gap-8 mt-8"><button className="btn sm" onClick={() => setF({ ...f, slabs: [...f.slabs, { to: 0, postage: 0 }] })}>+ Slab</button><button className="btn primary sm" disabled={save.isPending} onClick={() => save.mutate(f)}><MdSave /> Save</button></div>}
 		</Card>
 	);

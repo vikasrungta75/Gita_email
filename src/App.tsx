@@ -23,6 +23,7 @@ import Emails from './pages/Emails';
 import Stock from './pages/Stock';
 import Tracking from './pages/Tracking';
 import KalyanCustomers from './pages/KalyanCustomers';
+import CustomerHub from './pages/CustomerHub';
 import MasterHub from './pages/admin/MasterHub';
 import { Loader } from './components/ui';
 
@@ -70,8 +71,8 @@ export default function App() {
 				<Route path="/critical" element={<CriticalIssues />} />
 				<Route path="/conversations" element={<Conversations />} />
 				<Route path="/conversations/:id" element={<ConversationDetail />} />
-				<Route path="/customers" element={<Navigate to="/kalyan-customers" replace />} />
-				<Route path="/customers/:id" element={<Navigate to="/kalyan-customers" replace />} />
+				<Route path="/customers" element={<Protected min="analyst"><CustomerHub /></Protected>} />
+				<Route path="/customers/:id" element={<Navigate to="/customers?tab=list" replace />} />
 				<Route path="/actions" element={<Navigate to="/emails" replace />} />
 				<Route path="/insights" element={<Insights />} />
 				<Route path="/mail-sage" element={<MailSage />} />
@@ -88,7 +89,7 @@ export default function App() {
 				<Route path="/kalyan-customers" element={<Protected min="analyst"><KalyanCustomers /></Protected>} />
 				<Route path="/admin/master" element={<Protected min="analyst"><MasterHub /></Protected>} />
 				<Route path="/uploads" element={<Navigate to="/stock?tab=uploads" replace />} />
-				<Route path="/admin/customers" element={<Navigate to="/kalyan-customers" replace />} />
+				<Route path="/admin/customers" element={<Navigate to="/customers" replace />} />
 				<Route path="/inventory" element={<Navigate to="/stock" replace />} />
 				<Route path="/admin/processing" element={<SettingsRedirect tab="actions" />} />
 				<Route path="/admin/audit" element={<SettingsRedirect tab="audit" />} />

@@ -73,7 +73,8 @@ const OPS_PLAYBOOK = `Rules that come from Gita Press operations (Gobind Bhawan 
 - Sets and combos ("set code", "combo code", "CB code") are one item: a multi-volume set (CB003 = books 26 + 27; 728 = Mahabharat 6 volumes 32–37), a combo of different books (CB001, CB002 of 10 books each) or a pack of copies (CB048 = 3 copies of 787; CB035 = 10 copies of 2153). Offer a set as one item at its price, naming its books. A set is available only when every book in it is.
 - Prices: the latest price in the price change log is the current price; otherwise the Suchi. Never quote an older price the reader saw elsewhere.
 - Availability in replies: "Available" when Gorakhpur (main or retail stock) has the book; never give counts. Amazon stock rules do not apply to readers ordering from Gita Press.
-- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (air parcel per 250 g, plus 18% GST); there is no difference by state or city. Weights estimated from the book sizes make the postage "about" an amount, confirmed at dispatch. A parcel can weigh up to 20 kg; heavier orders go as several parcels. Registration (₹150) is extra if the reader asks for it.
+- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (the India Post international tariff by 100 g bands: ITPS, Air Parcel or EMS); there is no difference by state or city. Weights estimated from the book sizes make the postage "about" an amount, confirmed at dispatch.
+- Postage within India: whenever a discount is given, postage is extra at actual cost (the table says so and the total is for the books); with no discount, orders above ₹1,000 and below ₹5,000 ship free.
 - Amazon: Gita Press books are also sold on Amazon (Vendor Central, shipped from Gorakhpur, Hyderabad and Kolkata, and Seller Central). A reader may be told the book can also be bought on Amazon using the ordering links; Gita Press cannot change an Amazon order, refund or delivery: the reader should contact Amazon for those.
 - Emails from Amazon itself (purchase orders, Vendor Central or Seller Central notices, listing or upload errors, appointment requests) are operations mail, not reader mail: sort them as Vendor / business and do not draft a reply to a reader.
 - Dates in Indian format (30 Nov 2026). Brief, clear, no recap of steps.`;
@@ -99,10 +100,15 @@ const AMAZON_MASTER = `From the Gita Press Amazon master playbook (ASIN master, 
 - A book "currently unavailable" may be in the print queue or held at a branch; never promise a reprint or arrival date unless staff give one.
 - The price change log and the stock rate occasionally disagree (e.g. codes 2340, 2194, 2284: ₹80 in stock, ₹70 in the log): the price table uses the log; if staff note a different price, theirs wins.
 - Reply in the language of the reader's last message (Hindi or English; readers also write Hinglish).`;
-const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international air parcel tariff (219 countries; first 250 g + each further 250 g or part), plus 18% GST and the packing weight. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Master data → Book sizes and weights: Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg).
+const INDIA_POST_OLD = `- Postage abroad is worked out by Gita Mail from the India Post international air parcel tariff (219 countries; first 250 g + each further 250 g or part), plus 18% GST and the packing weight. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Master data → Book sizes and weights: Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg).
 - When the weight is an estimate, say the postage is "about" the amount and is confirmed when the parcel is weighed at dispatch; never present it as final. When staff give the weighed parcel, the postage is final.
 - Other India Post services exist: ITPS (tracked packet, per 50 g, up to 2–5 kg) and EMS (Speed Post, per 250 g, up to 20–35 kg by country). Offer them only if the reader asks for faster or tracked delivery; staff confirm the rate.
 - Extras (also with GST): registration ₹150 per article; advice of delivery ₹20; insurance on request.
+- Rates are the same for the whole country: never by state, city or ZIP code.`;
+const INDIA_POST = `- Postage abroad is worked out by Gita Mail from the India Post international tariff by weight (Master data → Sets, prices and postage): for each of 219 countries and each 100 g band up to 100 kg it gives the delivery charge to add, the number of packages and the service (ITPS for lighter parcels, then Air Parcel or EMS). The packing weight is added to the books. The weight is a book's own weight where known, else an estimate from its Suchi size and pages (Small under 250 g, Medium up to 1 kg, Large 1–3 kg, Jumbo over 3 kg). Heavier than 100 kg goes as more than one shipment.
+- The price table shows the service and the charge; repeat them as they are. Postage abroad is always added to the books (it is the actual India Post charge), whatever the discount.
+- When the weight is an estimate, say the postage is "about" the amount and is confirmed when the parcel is weighed at dispatch; never present it as final. When staff give the weighed parcel or set the postage by hand, the postage is final.
+- Pakistan: India Post does not deliver at present ("Not available" in the tariff); say so politely and do not quote postage.
 - Rates are the same for the whole country: never by state, city or ZIP code.`;
 
 export const SEEDS: Seed[] = [
@@ -142,6 +148,21 @@ export async function ensureKb(orgId: number) {
 	const seeds = [...SEEDS];
 	const ref = String((org.settings as any).replyKnowledge || '').trim();
 	if (ref) seeds.push({ key: 'reference', kind: 'knowledge', category: 'other', name: 'Reference information (from Settings → Reply drafts)', purposes: ['analysis', 'compose'], body: ref });
+	// the India Post entry as first pre-filled (air parcel per 250 g): moved to the tariff by weight, unless staff changed it
+	if (have.has('india_post')) {
+		const e = await one<any>(`select id, body from kb_entries where org_id=$1 and key='india_post'`, [orgId]);
+		if (e && e.body === INDIA_POST_OLD) {
+			await q(`update kb_entries set body=$2, updated_at=now(), updated_by='Gita Mail' where id=$1`, [e.id, INDIA_POST]);
+			const v = (await one<any>('select coalesce(max(version),0)+1 as v from kb_versions where entry_id=$1', [e.id]))!.v;
+			await q(`insert into kb_versions (entry_id, version, name, applies_when, groups, purposes, body, active, changed_by, note) select id, $2, name, applies_when, groups, purposes, body, active, 'Gita Mail', 'India Post international tariff by weight (Dec 2026)' from kb_entries where id=$1`, [e.id, v]);
+		}
+	}
+	{
+		const OLD = '- Readers abroad: books go by India Post from Gorakhpur. Postage depends only on the country and the weight (air parcel per 250 g, plus 18% GST); there is no difference by state or city. Weights estimated from the book sizes make the postage "about" an amount, confirmed at dispatch. A parcel can weigh up to 20 kg; heavier orders go as several parcels. Registration (₹150) is extra if the reader asks for it.';
+		const NEW = OPS_PLAYBOOK.split('\n').filter((l) => l.startsWith('- Readers abroad') || l.startsWith('- Postage within India')).join('\n');
+		const e = await one<any>(`select id, body from kb_entries where org_id=$1 and key='ops_playbook'`, [orgId]);
+		if (e && typeof e.body === 'string' && e.body.includes(OLD)) await q(`update kb_entries set body=$2, updated_at=now(), updated_by='Gita Mail' where id=$1`, [e.id, e.body.replace(OLD, NEW)]);
+	}
 	for (const s of seeds) {
 		if (have.has(s.key)) continue;
 		const r = await one<any>(`insert into kb_entries (org_id, key, kind, category, name, applies_when, groups, purposes, body, live, source, updated_by, active)
@@ -167,7 +188,8 @@ export async function liveBody(orgId: number, live: string): Promise<string> {
 			const f = await getMaster(orgId, 'freight');
 			let from = 0;
 			return [...f.slabs.map((s) => { const t = `- Books worth ${inr(from + (from ? 1 : 0))} to ${inr(s.to)}: postage ${inr(s.postage)}`; from = s.to; return t; }),
-				f.freeAbove ? `- Above ${inr(f.freeAbove)}: postage free` : '', f.international ? `- International shipping: ${f.international}` : '', f.note ? `- ${f.note}` : ''].filter(Boolean).join('\n');
+				f.actualsWithDiscount !== false ? '- Whenever a discount is given: postage is extra, at actual cost (not in the total; confirmed at dispatch)' : '',
+				f.freeAbove ? `- With no discount, above ${inr(f.freeAbove)}${f.freeTo ? ` and below ${inr(f.freeTo)}` : ''}: postage free` : '', f.freeTo ? `- With no discount, ${inr(f.freeTo)} or more: postage at actual cost` : '', f.international ? `- International shipping: ${f.international}` : '', f.note ? `- ${f.note}` : ''].filter(Boolean).join('\n');
 		}
 		case 'discount': {
 			const d = await getMaster(orgId, 'discount');

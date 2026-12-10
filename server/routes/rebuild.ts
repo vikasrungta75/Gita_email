@@ -22,7 +22,7 @@ import { enrichConversation, markAllForEnrich, booksWithQty, isHindi } from '../
 import { emailConfig, saveEmailConfig, GROUPS, SUBTAG_LABEL, FACTS, LEVELS, LEVEL_LABEL, DEFAULT_CONFIG, KALYAN_MASTER_FIELDS, type GroupKey } from '../email/config';
 import { queueSend, cancelSend, UNDO_SECONDS } from '../email/sendQueue';
 import { STAGES, STAGE_KEYS } from '../email/quote';
-import { conversationTable, searchBooks } from '../email/prices';
+import { conversationTable, freezeOf, searchBooks } from '../email/prices';
 import { normCode } from '../master/books';
 import { composeDraft } from '../email/compose';
 import { chooseDocuments, deleteDocument, listDocuments, saveDocument, suggestedDocuments } from '../email/documents';
@@ -32,6 +32,7 @@ import { allMaster, saveMaster, bankQr, saveBankQr, MASTER_KEYS, type MasterKey 
 import { readSuchi, previewSuchi, applySuchi, SUCHI_COLUMNS, suchiRows, type SuchiEntry } from '../master/suchi';
 import { confirmBatch, cancelBatch } from '../uploads/batches';
 import { importStock } from '../stock/stock';
+import { ensureSkillData } from '../master/skillData';
 import { listKalyanCustomers, KALYAN_EXPORT_HEADER, kalyanExportRows } from '../kalyan/customers';
 import { kalyanYearOf } from '../kalyan/year';
 import { gmailAttachment, gmailMessageBodies } from '../connectors/gmail';
@@ -506,29 +507,83 @@ Rules:
 
 	// ── The price table in a reply: edit books and quantities; prices always come from the book list ──
 	r.get('/api/books/search', async (ctx) => searchBooks(ctx.user!.orgId, String(ctx.query.get('q') || '').slice(0, 80)));
+	/**
+	 * Every field of the price table can be changed: books and quantities, unit prices (kept as set by hand), the
+	 * discount (a percentage or an amount), the postage (an amount, free, or at actual cost), the country and the parcel
+	 * weight abroad, and a note. action "save" keeps the changes; "finalize" also locks the table (the reply is built
+	 * from it and nothing changes until it is reopened); "reopen" unlocks it.
+	 */
 	r.put('/api/emails/:id/price-items', async (ctx) => {
 		requireRole(ctx.user, 'analyst');
 		const id = Number(ctx.params.id);
-		const c = await one<any>('select id from conversations where id=$1 and org_id=$2', [id, ctx.user!.orgId]);
+		const c = await one<any>('select id, price_status, price_overrides from conversations where id=$1 and org_id=$2', [id, ctx.user!.orgId]);
 		if (!c) throw new HttpError(404, 'Email not found');
 		const b = ctx.body || {};
+		const action = ['save', 'finalize', 'reopen'].includes(b.action) ? b.action as 'save' | 'finalize' | 'reopen' : null;
+		const editing = ['items', 'units', 'discount', 'postage', 'country', 'parcelGrams', 'note', 'reset'].some((k) => k in b);
+		if (c.price_status === 'final' && action !== 'reopen' && editing) throw new HttpError(409, 'This price table is final. Reopen it to make changes.');
+		if (action === 'reopen') await q(`update conversations set price_status='saved', price_final_at=null, price_final_by=null where id=$1`, [id]);
 		// abroad: the parcel weight staff weighed (grams) replaces the estimate from the book weights and sizes; null clears it
 		if ('parcelGrams' in b) {
 			const g = b.parcelGrams === null || b.parcelGrams === '' ? null : Math.round(Number(b.parcelGrams));
-			if (g !== null && !(g > 0 && g <= 200000)) throw new HttpError(400, 'Parcel weight in grams, e.g. 1300');
+			if (g !== null && !(g > 0 && g <= 500000)) throw new HttpError(400, 'Parcel weight in grams, e.g. 1300');
 			await q(g === null ? `update conversations set answers = coalesce(answers, '{}'::jsonb) - 'parcel_weight', needs_enrich=true where id=$1`
 				: `update conversations set answers = coalesce(answers, '{}'::jsonb) || jsonb_build_object('parcel_weight', $2::text), needs_enrich=true where id=$1`, g === null ? [id] : [id, `${g} g`]);
 		}
-		if (b.reset) await q('update conversations set price_items_edited=false, needs_enrich=true where id=$1', [id]);
+		if ('country' in b) {
+			const country = String(b.country || '').trim().slice(0, 80);
+			await q(!country ? `update conversations set answers = coalesce(answers, '{}'::jsonb) - 'country', needs_enrich=true where id=$1`
+				: `update conversations set answers = coalesce(answers, '{}'::jsonb) || jsonb_build_object('country', $2::text), needs_enrich=true where id=$1`, !country ? [id] : [id, country]);
+		}
+		if (b.reset) await q(`update conversations set price_items_edited=false, price_overrides='{}', price_status='draft', price_saved_at=null, needs_enrich=true where id=$1`, [id]);
 		else if (Array.isArray(b.items)) {
 			const items = (Array.isArray(b.items) ? b.items : []).slice(0, 200).map((i: any) => ({ code: normCode(String(i.code || '')), qty: Math.max(1, Math.min(100000, Math.round(Number(i.qty) || 1))), qty_stated: true }))
 				.filter((i: any) => i.code);
 			await q('update conversations set price_items=$2, price_items_edited=true, needs_enrich=true where id=$1', [id, JSON.stringify(items)]);
 		}
+		if (!b.reset && ['units', 'discount', 'postage', 'note'].some((k) => k in b)) {
+			const ov: any = { ...(c.price_overrides || {}) };
+			const money = (v: unknown, what: string) => { const n = Number(v); if (!Number.isFinite(n) || n < 0 || n > 100_000_000) throw new HttpError(400, `${what} must be a number of rupees`); return Math.round(n * 100) / 100; };
+			if ('units' in b) {
+				const units: Record<string, number> = { ...(ov.units || {}) };
+				for (const [k, v] of Object.entries(b.units || {})) { const code = normCode(k); if (!code) continue; if (v === null || v === '') delete units[code]; else units[code] = money(v, `The price of ${code}`); }
+				ov.units = units;
+			}
+			if ('discount' in b) {
+				const d = b.discount;
+				if (!d || (d.pct == null && d.amount == null) || (d.pct === '' && d.amount === '')) delete ov.discount;
+				else if (d.pct != null && d.pct !== '') { const p = Number(d.pct); if (!(p >= 0 && p <= 100)) throw new HttpError(400, 'Discount % must be between 0 and 100'); ov.discount = { pct: Math.round(p * 100) / 100 }; }
+				else ov.discount = { amount: money(d.amount, 'The discount') };
+			}
+			if ('postage' in b) {
+				const p = b.postage;
+				if (!p || !p.mode) delete ov.postage;
+				else if (!['charge', 'free', 'actuals'].includes(p.mode)) throw new HttpError(400, 'Postage is an amount, free, or at actuals');
+				else ov.postage = { mode: p.mode, amount: p.mode === 'charge' ? money(p.amount, 'Postage') : null };
+			}
+			if ('note' in b) { const n = String(b.note || '').trim().slice(0, 500); if (n) ov.note = n; else delete ov.note; }
+			await q(`update conversations set price_overrides=$2, needs_enrich=true where id=$1`, [id, JSON.stringify(ov)]);
+		}
+		// saving keeps the books as they are now (the email is no longer read for them)
+		if (action === 'finalize') {
+			const cur = (await conversationTable(id))?.table;
+			if (!cur || !cur.lines.length) throw new HttpError(400, 'Add at least one book before finalising');
+			if (cur.total === null) throw new HttpError(400, 'Some prices or the postage are still to confirm: fill them in before finalising');
+			await q(`update conversations set price_overrides = coalesce(price_overrides, '{}'::jsonb) || jsonb_build_object('frozen', $2::jsonb) where id=$1`, [id, JSON.stringify(freezeOf(cur))]);
+		}
+		if (action === 'reopen') await q(`update conversations set price_overrides = coalesce(price_overrides, '{}'::jsonb) - 'frozen' where id=$1`, [id]);
+		if (action === 'save' || action === 'finalize') await q(`update conversations set price_items_edited = (price_items is not null), price_status=$2, price_saved_at=now(), price_final_at=case when $2='final' then now() else null end, price_final_by=case when $2='final' then $3::bigint else null end where id=$1`, [id, action === 'finalize' ? 'final' : 'saved', ctx.user!.id]);
+		else if (editing && !b.reset && c.price_status === 'saved') await q(`update conversations set price_status='draft' where id=$1`, [id]);
 		// a reply someone has not edited is rebuilt with the new table (and Claude composes it again in the background)
 		await enrichConversation(id);
-		await audit(ctx, 'email.price_table', 'conversation', id, b.reset ? { reset: true } : { items: b.items?.length, parcelGrams: b.parcelGrams });
+		await audit(ctx, action === 'finalize' ? 'email.price_table_final' : action === 'reopen' ? 'email.price_table_reopened' : 'email.price_table', 'conversation', id,
+			b.reset ? { reset: true } : { items: b.items?.length, units: b.units, discount: b.discount, postage: b.postage, country: b.country, parcelGrams: b.parcelGrams, action });
 		return (await conversationTable(id))?.table || null;
+	});
+	/** Countries in the India Post international tariff (for the country in an international price table). */
+	r.get('/api/intl-countries', async (ctx) => {
+		await ensureSkillData(ctx.user!.orgId);
+		return (await q<any>('select distinct country from intl_tariff where org_id=$1 order by country', [ctx.user!.orgId])).map((r) => r.country);
 	});
 	/** Recompose the reply with Claude from the current facts and price table, with the staff's additional instructions. */
 	r.post('/api/emails/:id/recompose', async (ctx) => {
