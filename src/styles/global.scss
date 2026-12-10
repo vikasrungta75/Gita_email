@@ -2828,3 +2828,19 @@ a { color: var(--pink-dark); }
 	&:focus-within { border-color: var(--pink); box-shadow: 0 0 0 3px rgba(var(--pink-rgb), 0.12); } }
 .side-related { margin-top: 6px; font-size: 12px; color: var(--text-3); a, .link-btn { font-size: 12px; font-weight: 600; color: var(--pink-dark); } }
 @media (max-width: 900px) { .side-nav-find { display: none; } }
+
+/* price table: every figure editable, save or finalise */
+.price-table input.money-in { width: 96px; text-align: right; }
+.price-table input.money-in.hand { border-color: #F59E0B; background: #FFFBEB; }
+.price-table input.num-in { width: 84px; text-align: right; }
+.price-editor.is-final { border-color: #16a34a; background: #f7fdf8; }
+.price-editor .badge svg { vertical-align: -2px; }
+
+/* customer database */
+.field-inline { display: inline-flex; flex-direction: column; gap: 2px; }
+.field-inline select.input, .field-inline input.input { width: auto; min-width: 90px; }
+.people-table td { vertical-align: top; }
+.rfm-grid td, .rfm-grid th { padding: 6px 8px; text-align: center; }
+.proposed-mail { background: var(--cream, #FFF8EE); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; }
+.proposed-mail .mail-preview { white-space: pre-wrap; margin-top: 4px; }
+.p-12 { padding: 12px; }

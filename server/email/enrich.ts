@@ -20,7 +20,7 @@ import { stockContext, currentStock } from '../stock/stock';
 import { HQ_KEY, locationLabel, placeInText, BY_KEY, isAbroad, nearestBranch, type Place } from '../directory';
 import { getMappings, phone10 } from '../uploads/common';
 import { normCode } from '../master/books';
-import { getMaster, quoteTotals, bankText, postageFor } from '../master/values';
+import { getMaster, quoteTotals, bankText } from '../master/values';
 import { SIZE_HI } from '../master/suchi';
 import { kalyanYearOf } from '../kalyan/year';
 import { groupFor, type GitaAnalysis } from '../ai/gita';
@@ -374,7 +374,7 @@ export async function buildReply(c: Ctx): Promise<Built> {
 		const isBulk = c.group === 'bulk_order';
 		const free = c.group === 'retail_order' && c.subTags.includes('free_books');
 		const src = await booksForReply(c);
-		table = await priceTable(c.orgId, src.items, { kind: kindFor(c.group), place: c.answers.country ? { ...c.place, country: c.answers.country } : c.place, edited: src.edited, unmatched: src.unmatched, parcelGrams: parseGrams(c.answers.parcel_weight) });
+		table = await priceTable(c.orgId, src.items, { kind: kindFor(c.group), place: c.answers.country ? { ...c.place, country: c.answers.country } : c.place, edited: src.edited, unmatched: src.unmatched, parcelGrams: parseGrams(c.answers.parcel_weight), overrides: c.conv.price_overrides || {}, status: c.conv.price_status || 'draft', finalAt: c.conv.price_final_at ? new Date(c.conv.price_final_at).toISOString() : null });
 		const t = table;
 		put('books', t.lines.length ? t.lines.map((l) => `${l.code} × ${l.qty}`).join(', ') : null, src.edited ? 'the price table' : 'the email', 'books',
 			src.unmatched.length ? `Which book(s)? Not found in the book list: ${src.unmatched.join(', ')}. Type codes with quantities (e.g. 6 x 10), or add them in the price table` : src.uncertain.length ? `Which book(s)? Possible: ${src.uncertain.join(', ')}. Type codes with quantities (e.g. 6 x 10)` : undefined);
@@ -403,7 +403,8 @@ export async function buildReply(c: Ctx): Promise<Built> {
 			}
 			if (!t.missing.length) {
 				if (isBulk) put('discount', t.discount?.amount ? `${t.discount.label} = ${inr(t.discount.amount)}` : L('no discount below ₹2,001', '₹2,001 से कम पर छूट नहीं'), 'Discount details (master data)');
-				if (!intl) put('postage', t.postage === 0 ? L('free (order above ₹1,000)', 'निःशुल्क (₹1,000 से अधिक)') : inr(t.postage), 'Freight charges (master data)');
+				if (!intl) put('postage', t.postageMode === 'actuals' ? L('extra, at actual cost (confirmed at dispatch)', 'अतिरिक्त, वास्तविक खर्च के अनुसार (भेजते समय पक्का होगा)')
+					: t.postage === 0 ? L(`free (${t.postageWhy || 'order above ₹1,000'})`, 'निःशुल्क') : inr(t.postage), t.postageHand ? 'Price table (set by hand)' : `Freight charges (master data)${t.postageWhy ? `: ${t.postageWhy}` : ''}`);
 			} else {
 				if (isBulk) put('discount', null, null, 'discount', 'Discount (needs the price of every book first)');
 				if (!intl) put('postage', null, null, 'postage', 'Postage (needs the price of every book first)');
@@ -411,12 +412,14 @@ export async function buildReply(c: Ctx): Promise<Built> {
 			if (intl) {
 				// India Post air parcel postage (with GST) is in the table; what it needs and does not have is asked
 				const ab = t.abroad!;
-				if (ab.postage !== null) put('intl_shipping', `${ab.estimated ? 'about ' : ''}${inr(ab.postage)} (India Post air parcel to ${ab.tariffCountry}, ${ab.estimated ? 'about ' : ''}${ab.grams} g${ab.parcels > 1 ? ` in ${ab.parcels} parcels` : ''}, incl. ${ab.gstPct}% GST${ab.estimated ? '; estimated from the book sizes, confirmed at dispatch' : ''})`, c.answers.parcel_weight ? 'India Post tariff and the parcel weight given' : ab.estimated ? 'India Post tariff and Master data → Book sizes and weights' : 'India Post tariff and book weights');
+				if (ab.postage !== null && ab.source === 'hand') put('intl_shipping', ab.postage === 0 ? 'free' : inr(ab.postage), 'Price table (set by hand)');
+				else if (ab.postage !== null) put('intl_shipping', `${ab.estimated ? 'about ' : ''}${inr(ab.postage)} (India Post ${ab.source === 'tariff' ? ab.service || 'international tariff' : 'air parcel'} to ${ab.tariffCountry}, ${ab.estimated ? 'about ' : ''}${ab.grams} g${(ab.source === 'tariff' ? ab.packages || 0 : ab.parcels) > 1 ? ` in ${ab.source === 'tariff' ? ab.packages : ab.parcels} ${ab.source === 'tariff' ? 'packages' : 'parcels'}` : ''}${ab.gstPct ? `, incl. ${ab.gstPct}% GST` : ''}${ab.estimated ? '; estimated from the book sizes, confirmed at dispatch' : ''})`, c.answers.parcel_weight ? 'India Post tariff and the parcel weight given' : ab.estimated ? 'India Post tariff and Master data → Book sizes and weights' : 'India Post tariff and book weights');
+				else if (ab.notAvailable) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${put('intl_shipping', null, null, 'intl_shipping', `India Post does not deliver to ${ab.tariffCountry} at present (the tariff says "Not available") — how should the books go?`)}`);
 				else if (!ab.country) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('country', "Reader's country (for the India Post postage)")}`);
 				else if (!ab.tariffCountry) parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${put('intl_shipping', null, null, 'intl_shipping', `India Post postage to ${ab.country} (the country is not in the India Post tariff)`)}`);
 				else parts.push(`${L('Postage abroad', 'विदेश भेजने का डाक व्यय')}: ${askOnce('parcel_weight', `Parcel weight in grams (books and packing) for postage to ${ab.tariffCountry}${ab.missingWeights.length ? ` — no weight or size in Master data for ${ab.missingWeights.join(', ')}` : ''}`)}`);
 			}
-			if (isBulk) bulk = { items: t.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.unit, available: l.available })), totals: t.missing.length ? null : { bookValue: t.bookValue, discount: t.discount, postage: t.postage, total: t.total } };
+			if (isBulk) bulk = { items: t.lines.map((l) => ({ code: l.code, title: l.title, hindi: l.hindi, qty: l.qty, price: l.unit, available: l.available })), totals: t.missing.length ? null : { bookValue: t.bookValue, discount: t.discount, postage: t.postage, postageMode: t.postageMode, total: t.total } };
 		}
 		// the website and Amazon links (Settings → Reply drafts), in every purchase reply
 		const links = purchaseLinks(orgSettings);

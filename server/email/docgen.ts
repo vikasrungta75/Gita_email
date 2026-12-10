@@ -180,20 +180,23 @@ export async function makeStandardPdf(orgId: number, key: DocKey): Promise<Buffe
 		let from = 0;
 		p.table([{ h: 'Book value / पुस्तकों का मूल्य', w: 60 }, { h: 'Postage / डाक व्यय', w: 40, right: true }], [
 			...fr.slabs.map((s) => { const r = [`${inr(from ? from + 1 : 0)} – ${inr(s.to)}`, inr(s.postage)]; from = s.to; return r; }),
-			...(fr.freeAbove !== null ? [[`Above / ${inr(fr.freeAbove)} से अधिक`, 'Free / निःशुल्क']] : []),
+			...(fr.freeAbove !== null ? [[`Above / ${inr(fr.freeAbove)} से अधिक${fr.freeTo ? ` – below / ${inr(fr.freeTo)} से कम` : ''}`, 'Free / निःशुल्क']] : []),
+			...(fr.freeTo ? [[`${inr(fr.freeTo)} and above / एवं अधिक`, 'At actual cost / वास्तविक']] : []),
+			...(fr.actualsWithDiscount !== false ? [['Any order with a discount / छूट वाले सभी ऑर्डर', 'At actual cost / वास्तविक']] : []),
 		]);
 		if (fr.note) p.para(fr.note, { size: 9, color: GREY });
-		// abroad: India Post air parcel, by country and weight, plus GST
-		const tariff = await q<any>(`select country, first_slab::float as f, additional_slab::float as a from intl_postage where org_id=$1 and service='air_parcel' and country = any($2::text[]) order by country`,
-			[orgId, ['United States of America', 'Great Britain', 'Canada', 'Australia', 'New Zealand', 'United Arab Emirates', 'Singapore', 'Nepal', 'Mauritius', 'South Africa', 'Germany', 'Netherlands', 'Fiji', 'Trinidad and Tobago', 'Guyana', 'Suriname']]);
+		// abroad: the India Post international tariff by weight, for the countries readers write from most
+		const want = ['USA', 'United Kingdom', 'Canada', 'Australia', 'New Zealand', 'UAE', 'Singapore', 'Nepal', 'Mauritius', 'South Africa', 'Germany', 'Netherlands', 'Fiji', 'Trinidad and Tobago', 'Guyana', 'Suriname'];
+		const bands = await q<any>(`select country, top_g, charge::float as charge, service from intl_tariff where org_id=$1 and country = any($2::text[]) and top_g in (500, 1000, 2000, 5000, 10000) order by country, top_g`, [orgId, want]);
+		const tariff = want.filter((c) => bands.some((b) => b.country === c)).map((c) => ({ country: c, at: (g: number) => bands.find((b) => b.country === c && b.top_g === g) }));
 		if (tariff.length) {
-			const gst = Number(fr.intlGstPct ?? 18);
-			p.heading('विदेश भेजने का डाक व्यय', 'Postage abroad (India Post air parcel)');
-			p.para(`Books are sent abroad only from Gorakhpur, by India Post. Postage depends on the country and the weight of the parcel, and ${gst}% GST is added. A parcel can weigh up to 20 kg. / विदेश में पुस्तकें केवल गोरखपुर से इंडिया पोस्ट द्वारा भेजी जाती हैं।`, { size: 9, color: GREY });
-			const w = (g: number, x: any) => Math.round((x.f + x.a * Math.max(0, Math.ceil((g - 250) / 250))) * (1 + gst / 100));
-			p.table([{ h: 'Country / देश', w: 34 }, { h: 'First 250 g', w: 16, right: true }, { h: 'Each further 250 g', w: 18, right: true }, { h: '1 kg incl. GST', w: 16, right: true }, { h: '5 kg incl. GST', w: 16, right: true }],
-				tariff.map((x) => [x.country, inr(x.f), inr(x.a), inr(w(1000, x)), inr(w(5000, x))]), { size: 8.5 });
-			p.para('Rates for every other country are worked out the same way; please write to us with your country and the books you need. Rates before GST unless stated.', { size: 8.5, color: GREY });
+			const gst = Number(fr.intlTariffGstPct ?? 0);
+			const cell = (b: any) => (!b || b.charge === null ? 'n/a' : `${inr(Math.round(b.charge * (1 + gst / 100)))}${b.service ? `\n${b.service}` : ''}`);
+			p.heading('विदेश भेजने का डाक व्यय', 'Postage abroad (India Post)');
+			p.para(`Books are sent abroad only from Gorakhpur, by India Post. Postage depends on the country and the weight of the parcel (India Post international tariff, in 100 g steps; ITPS, Air Parcel or EMS by weight)${gst ? `, and ${gst}% GST is added` : ''}. With any discount on books, postage within India is extra at actual cost; abroad it is always this India Post charge. / विदेश में पुस्तकें केवल गोरखपुर से इंडिया पोस्ट द्वारा भेजी जाती हैं।`, { size: 9, color: GREY });
+			p.table([{ h: 'Country / देश', w: 30 }, { h: 'up to 500 g', w: 14, right: true }, { h: '1 kg', w: 14, right: true }, { h: '2 kg', w: 14, right: true }, { h: '5 kg', w: 14, right: true }, { h: '10 kg', w: 14, right: true }],
+				tariff.map((x) => [x.country, cell(x.at(500)), cell(x.at(1000)), cell(x.at(2000)), cell(x.at(5000)), cell(x.at(10000))]), { size: 8 });
+			p.para('Rates for every other country and weight are in the same India Post tariff; please write to us with your country and the books you need.', { size: 8.5, color: GREY });
 			// what a book of each size weighs, so a reader can work out the parcel
 			const sizes = (await sizeWeights(orgId)).filter((x) => x.from_g && x.to_g);
 			if (sizes.length) {

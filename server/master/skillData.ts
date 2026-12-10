@@ -3,7 +3,8 @@
  *  - the authoritative set and combo list (55 codes: multi-volume sets, combos, packs of N copies, sets inside sets);
  *  - the price change log (the latest dated row for a code is its current price);
  *  - book weights that are known (more can be added in Master data → Books or by upload);
- *  - the India Post international air parcel tariff (219 countries, per 250 g, before GST).
+ *  - the India Post international air parcel tariff (219 countries, per 250 g, before GST), kept as a fallback;
+ *  - the India Post international tariff by weight (219 countries, 100 g bands to 100 kg, ITPS / EMS / Air Parcel).
  * Each is replaced by its upload in Master data; nothing here overwrites what staff have changed.
  */
 import fs from 'node:fs';
@@ -27,6 +28,7 @@ export async function ensureSkillData(orgId: number) {
 		await fillFromSuchiV8(orgId);
 		if (!(await one<any>('select 1 as x from price_changes where org_id=$1 limit 1', [orgId]))) await loadPriceChanges(orgId, read('price_changes.json').map((r: any[]) => ({ date: r[0], code: r[1], name: r[2], prev: r[3], cur: r[4] })));
 		if (!(await one<any>('select 1 as x from intl_postage where org_id=$1 limit 1', [orgId]))) await loadTariff(orgId, read('india_post_air_parcel.json'));
+		if (!(await one<any>('select 1 as x from intl_tariff where org_id=$1 limit 1', [orgId]))) await loadIntlTariff(orgId, read('india_post_intl_tariff.json').countries);
 		for (const [code, g] of Object.entries(read('book_weights.json') as Record<string, number>)) await q('update book_titles set weight_g=$3 where org_id=$1 and code=$2 and weight_g is null', [orgId, code, g]);
 	} catch (e: any) {
 		loaded.delete(orgId);
@@ -96,6 +98,19 @@ export async function loadTariff(orgId: number, rows: { country: string; first: 
 	await q('delete from intl_postage where org_id=$1 and service=$2', [orgId, service]);
 	for (const r of rows) await q(`insert into intl_postage (org_id, service, country, first_slab, additional_slab) values ($1,$2,$3,$4,$5) on conflict do nothing`, [orgId, service, r.country, r.first, r.additional]);
 	return rows.length;
+}
+
+export interface IntlTariffCountry { country: string; post?: string | null; slabs: [number, number | null, number, string | null][] }
+/** The India Post international tariff by weight: replaces the whole table. */
+export async function loadIntlTariff(orgId: number, countries: IntlTariffCountry[]) {
+	const rows = countries.flatMap((c) => c.slabs.map((s) => ({ country: c.country, post_name: c.post || null, top_g: s[0], charge: s[1], packages: s[2] || 1, service: s[3] })));
+	await q('delete from intl_tariff where org_id=$1', [orgId]);
+	for (let i = 0; i < rows.length; i += 5000) {
+		await q(`insert into intl_tariff (org_id, country, post_name, top_g, charge, packages, service)
+		         select $1, x.country, x.post_name, x.top_g, x.charge, x.packages, x.service from jsonb_to_recordset($2::jsonb) as x(country text, post_name text, top_g int, charge numeric, packages int, service text)
+		         on conflict do nothing`, [orgId, JSON.stringify(rows.slice(i, i + 5000))]);
+	}
+	return countries.length;
 }
 
 /** For tests and a fresh start. */

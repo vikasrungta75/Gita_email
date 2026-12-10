@@ -35,11 +35,19 @@ email). Keyboard: `j`/`k` or arrows to move, `Enter` to open, `/` to search.
    question is completed with it. Order numbers, Kalyan numbers, book codes (`6 x 10, 1388 x 2`) and places are looked up
    again when typed.
 2. **Facts**: green chips found, yellow chips missing.
-3. **The price table** (new orders and international): each book, quantity, unit price from the book list
-   (read-only), line total and availability (Available / Currently unavailable — never a number of copies). Change a
-   quantity, remove a book, or add one by code or title (Hindi or English): the totals change at once and the reply
-   follows. A quantity the reader did not give is 1 and marked *not stated*. **From the email** goes back to what
-   the reader asked for. **Read codes into the price table** reads an attached order list (Excel, CSV or PDF).
+3. **The price table** (new orders and international): each book, quantity, unit price, line total and availability
+   (Available / Currently unavailable — never a number of copies). **Every figure can be changed**: the quantity, the
+   unit price or the line total (a hand price is marked *set by hand* with the book-list price beside it), the discount
+   (by the slabs, a percentage or an amount), the postage (by the rules, an amount, free, or at actual cost) and, abroad,
+   the country and the weighed parcel. Add a book by code or title (Hindi or English) or remove one. Nothing changes
+   the reply until you press **Save**. **Finalise** saves and locks the table: the reply uses it exactly as it is, and
+   prices do not move if the book list or price log changes; **Reopen to change** unlocks it. A quantity the reader did
+   not give is 1 and marked *not stated*. **From the email** goes back to what the reader asked for and clears hand
+   prices. **Read codes into the price table** reads an attached order list (Excel, CSV or PDF).
+   **Postage rules** (Master data → Freight charges): whenever a discount is given, postage is **extra, at actual
+   cost** — the table and the email say so and the grand total is for the books; with no discount, an order above
+   ₹1,000 and below ₹5,000 ships **free**; up to ₹1,000 the slabs apply; from ₹5,000 with no discount, at actual cost.
+   Abroad, the India Post charge for the country and weight is always added.
 4. **The reply**: written by Claude from the facts, entirely in Hindi when the reader wrote in Hindi, otherwise in
    English; found facts green, missing ones yellow; the price table appears where it goes in the email. A request
    for free books always gets: *"Gita Press does not have a policy of providing books free of charge for
@@ -80,7 +88,32 @@ Confirmed → Payment received → Dispatched → Closed (the stage is also at t
 with search, stage filters and sorting. Sending a reply with the price table moves it to Prices sent. Gita Press does
 not send quotations: prices go in the price table inside the email.
 
-## Customer database (Kalyan)
+## Customer database (everyone, by email)
+
+One row per **email address** (the key), built from book orders, Kalyan dispatches (the Kalyan tracking file has
+email; Kalyan subscribers found through the same mobile number count too) and every email from a reader (not
+automated mail, staff or vendors). It is brought up to date every few hours when opened, or at once with **Update now**.
+
+* **Dashboard**: customers, Gita Press / Kalyan / both, abroad, not yet fulfilled, buyers, repeat purchase rate, sales,
+  value per buyer, active in 90 days, at risk and lapsed, order queries and issues, enquiry → order conversion, Kalyan
+  renewals due, bulk buyers, do not contact; charts of who they are, how many times they ordered, new buyers and writers
+  by month, stage, value tier, a recency × frequency grid, states, what they wrote about, books asked about, countries,
+  language. Select any figure to see the people behind it.
+* **Customers**: search (email, name, mobile, city, PIN, Kalyan number) and filter by Kalyan customer, Gita Press
+  customer, both, abroad, how many orders (min–max), not yet fulfilled (orders not shipped, confirmed bulk orders not
+  dispatched, open order queries), had an order query, reported an issue, stage, value tier, language, state, city,
+  country, source, Kalyan type and renewal, bulk, mobile known, tag, marketing group, last-order dates, spend. Sort any
+  column; download Excel or CSV. Select a person for everything known (orders, emails, Kalyan) and to add **tags**,
+  **notes** and **do not contact**.
+* **Targeted marketing**: 16 groups (Kalyan readers who have not bought books, book buyers without Kalyan, devoted
+  readers, renewals due, lapsed Kalyan, loyal buyers, one-time buyers, lapsed buyers, readers abroad, bulk buyers and
+  institutions, enquired but not ordered, issue recovery, orders not yet fulfilled, free-book requests, Hindi readers,
+  high value), each with who, why, goal, timing, channel and a proposed message in English and Hindi (editable, with
+  fill-ins {name} {orders} {kalyan_no} {books} {city}). **Download** gives one row per person with the message already
+  filled in (Hindi for readers who write in Hindi); **Copy addresses** for Bcc; **Record campaign** logs who it went to.
+  People marked *do not contact* are always left out. Gita Mail never sends marketing mail itself.
+
+## Kalyan customers (uploaded, kept separate)
 
 * **All customers**: upload the complete customer file (CustNo …). Only the useful columns are kept (Settings → System → Reading mail).
 * **Current year customers**: upload the current-year file (Duration, No, Name, Address, Location, State, Country, Post
@@ -168,14 +201,17 @@ Sets, prices and postage (below).
 * **Amazon ASINs**: an ASIN, ISBN or amazon.in/dp/ link in an email is read into the price table as the book, set or
   pack it is listed under (389 ASINs from the Amazon master playbook plus those in Book links; upload the ASIN master
   to add more). Amazon seller SKUs (GITAPRESS_1112_D, 695_pack of 5_PK_5, 1964,1965,1969) are read the same way.
-* **India Post postage abroad**: the international air parcel tariff for 219 countries (first 250 g, each further
-  250 g), with a calculator. 18% GST is added (Freight charges → GST %), plus the packing weight set there (200 g per parcel unless changed). A parcel
-  is at most 20 kg, so a heavier order goes as several parcels. The country is taken from the email when the reader
-  names one (USA, UK, Dubai, Canada …); otherwise the reply asks for it. When any weight comes from the book sizes, the
-  reply gives the postage and the total as **about** the amount, "estimated from the book sizes, confirmed at
-  dispatch". If the parcel has been weighed, type its weight in the price table (**Parcel weighed**) and the postage
-  becomes final; **Clear** goes back to the estimate. Only a book with neither a weight nor a size makes the reply ask
-  for the parcel weight.
+* **India Post postage abroad**: the India Post international tariff by weight (International_Postal_Tariff.xlsx):
+  219 countries, 100 g bands up to 100 kg, each with the delivery charge to add, the number of packages and the
+  service (ITPS, Air Parcel or EMS). Pakistan is *Not available*. With a calculator and a view of every band; upload a
+  new sheet in the same layout to replace it. No GST is added on top unless set under Freight charges; the packing
+  weight set there (200 g unless changed) is added to the books. Heavier than 100 kg goes as more than one shipment.
+  The country is taken from the email when the reader names one (USA, UK, Dubai, Canada …), or typed in the price
+  table; otherwise the reply asks for it. When any weight comes from the book sizes, the reply gives the postage and
+  the total as **about** the amount, "estimated from the book sizes, confirmed at dispatch". If the parcel has been
+  weighed, type its weight in the price table (**Parcel weighed**) and the postage becomes final. Only a book with
+  neither a weight nor a size makes the reply ask for the parcel weight. The older air parcel rate (per 250 g, plus
+  GST) is used only for a country missing from the new tariff.
 * Sets also include the old Amazon combo codes CB036–CB047 (marked *books to confirm* in the price table until they are
   added to the combo list) and CB071 (Durga Saptashati Telugu, pack of 2). Bulk price tables show how many full
   cartons a quantity makes (books per carton from the Suchi). Size, pages and books per carton missing from the book

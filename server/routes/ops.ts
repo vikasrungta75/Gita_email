@@ -12,9 +12,9 @@ import { audit } from '../audit';
 import { one, q } from '../db';
 import { readTable } from '../xlsx';
 import { normCode } from '../master/books';
-import { ensureSkillData, loadAsins, loadPriceChanges, loadSets, loadTariff } from '../master/skillData';
+import { ensureSkillData, loadAsins, loadIntlTariff, loadPriceChanges, loadSets, loadTariff } from '../master/skillData';
 import { getMaster, refreshDocsFor } from '../master/values';
-import { airParcelPostage, tariffFor } from '../email/postage';
+import { airParcelPostage, intlTariffFor, tariffCharge, tariffFor } from '../email/postage';
 import { estimateGrams, pageSpans, saveSizeWeights, sizeWeights } from '../master/sizeWeights';
 
 const bytesOf = (b: any) => {
@@ -77,8 +77,15 @@ export function registerOps(r: Router) {
 				...(await one<any>(`select count(*) filter (where weight_g is not null)::int as known, count(*)::int as books from book_titles where org_id=$1`, [orgId])),
 				list: await q<any>(`select code, name, weight_g from book_titles where org_id=$1 and weight_g is not null order by (substring(code from '^[0-9]+'))::int nulls last limit 200`, [orgId]),
 			},
-			tariff: { countries: (await one<any>(`select count(*)::int n from intl_postage where org_id=$1 and service='air_parcel'`, [orgId])).n, updated: (await one<any>(`select max(updated_at) as d from intl_postage where org_id=$1`, [orgId])).d },
-			abroad: { gstPct: f.intlGstPct ?? 18, packingGrams: f.packingGrams ?? 200 },
+			tariff: {
+				countries: (await one<any>(`select count(distinct country)::int n from intl_tariff where org_id=$1`, [orgId])).n,
+				bands: (await one<any>(`select count(*)::int n, max(top_g)::int as top from intl_tariff where org_id=$1`, [orgId])),
+				notAvailable: (await q<any>(`select country from intl_tariff where org_id=$1 group by country having bool_and(charge is null) order by country`, [orgId])).map((r) => r.country),
+				services: await q<any>(`select coalesce(service, 'Not available') as service, count(*)::int n from intl_tariff where org_id=$1 group by 1 order by 2 desc`, [orgId]),
+				updated: (await one<any>(`select max(updated_at) as d from intl_tariff where org_id=$1`, [orgId])).d,
+				oldCountries: (await one<any>(`select count(*)::int n from intl_postage where org_id=$1 and service='air_parcel'`, [orgId])).n,
+			},
+			abroad: { gstPct: f.intlGstPct ?? 18, tariffGstPct: f.intlTariffGstPct ?? 0, packingGrams: f.packingGrams ?? 200 },
 			sizes: await sizesView(orgId),
 			asins: await one<any>(`select count(*)::int as n, count(distinct code)::int as codes, count(*) filter (where source='book links')::int as from_links from asin_codes where org_id=$1`, [orgId]),
 		};
@@ -92,16 +99,30 @@ export function registerOps(r: Router) {
 		await audit(ctx, 'master.size_weights', 'organisation', orgId, { rows: (ctx.body?.rows || []).map((r: any) => `${r.size} ${r.from_g}-${r.to_g} g`) });
 		return sizesView(orgId);
 	});
-	r.get('/api/master/ops/countries', async (ctx) => q('select country, first_slab::float as first, additional_slab::float as additional from intl_postage where org_id=$1 and service=$2 order by country', [ctx.user!.orgId, 'air_parcel']));
-	/** The postage calculator: a country and a weight. */
+	r.get('/api/master/ops/countries', async (ctx) => q(`select country, max(post_name) as post_name from intl_tariff where org_id=$1 group by country order by country`, [ctx.user!.orgId]));
+	/** The postage calculator: a country and a weight → the India Post international tariff (the old air parcel rate if the country is missing). */
 	r.get('/api/master/ops/postage', async (ctx) => {
 		const orgId = ctx.user!.orgId;
-		const t = await tariffFor(orgId, ctx.query.get('country'));
-		if (!t) throw new HttpError(404, 'That country is not in the India Post tariff');
 		const grams = Number(ctx.query.get('grams'));
 		if (!(grams > 0)) throw new HttpError(400, 'Give the weight in grams');
 		const f = await getMaster(orgId, 'freight');
-		return { country: t.country, grams, ...airParcelPostage(t, grams, Number(f.intlGstPct ?? 18)) };
+		const it = await intlTariffFor(orgId, ctx.query.get('country'));
+		if (it) {
+			const r = tariffCharge(it, grams);
+			if (!r.available) return { country: it.country, grams, available: false, source: 'tariff' };
+			const gstPct = Number(f.intlTariffGstPct ?? 0);
+			const gst = Math.round(r.charge! * gstPct) / 100;
+			return { country: it.country, post_name: it.post_name, grams, source: 'tariff', available: true, net: r.charge, gst, gstPct, total: Math.round((r.charge! + gst) * 100) / 100, packages: r.packages, services: r.services, shipments: r.shipments };
+		}
+		const t = await tariffFor(orgId, ctx.query.get('country'));
+		if (!t) throw new HttpError(404, 'That country is not in the India Post tariff');
+		return { country: t.country, grams, source: 'air_parcel', available: true, ...airParcelPostage(t, grams, Number(f.intlGstPct ?? 18)) };
+	});
+	/** The whole tariff for one country (every 100 g band), to look at or check. */
+	r.get('/api/master/ops/tariff/:country', async (ctx) => {
+		const it = await intlTariffFor(ctx.user!.orgId, decodeURIComponent(ctx.params.country));
+		if (!it) throw new HttpError(404, 'That country is not in the India Post tariff');
+		return it;
 	});
 
 	r.post('/api/master/ops/sets/upload', async (ctx) => {
@@ -197,9 +218,33 @@ export function registerOps(r: Router) {
 	r.post('/api/master/ops/tariff/upload', async (ctx) => {
 		requireRole(ctx.user, 'manager');
 		const sheets = readTable(bytesOf(ctx.body), ctx.body?.fileName);
+		// the India Post international tariff by weight: Country | India Post name | Total weight slab (g) | Weights covered | Delivery charge to add | Number of packages | Type of service
+		for (const sheet of sheets) {
+			const hd = findHeader(sheet.rows, (h) => h.some((x) => x === 'country') && h.some((x) => x.includes('weight slab') || x.includes('top of band')) && h.some((x) => x.includes('charge')));
+			if (!hd) continue;
+			const ci = (t: (x: string) => boolean) => hd.h.findIndex(t);
+			const [cC, cP, cT, cCh, cPk, cS] = [ci((x) => x === 'country'), ci((x) => x.includes('india post')), ci((x) => x.includes('weight slab') || x.includes('top of band')), ci((x) => x.includes('charge')), ci((x) => x.includes('packages')), ci((x) => x.includes('service'))];
+			const by = new Map<string, { country: string; post: string | null; slabs: [number, number | null, number, string | null][] }>();
+			for (const row of sheet.rows.slice(hd.i + 1)) {
+				const country = str(row[cC]); const top = Math.round(Number(row[cT]));
+				if (!country || !(top > 0)) continue;
+				const ch = Number(row[cCh]);
+				const e = by.get(country) || { country, post: cP >= 0 ? str(row[cP]) || null : null, slabs: [] };
+				e.slabs.push([top, Number.isFinite(ch) && ch > 0 ? ch : null, Math.max(1, Math.round(Number(row[cPk])) || 1), cS >= 0 ? str(row[cS]) || null : null]);
+				by.set(country, e);
+			}
+			const countries = [...by.values()].map((c) => ({ ...c, slabs: c.slabs.sort((a, b) => a[0] - b[0]) }));
+			if (countries.length < 20) throw new HttpError(400, `Only ${countries.length} countries found: is this the India Post international tariff?`);
+			const n = await loadIntlTariff(ctx.user!.orgId, countries);
+			await refreshReplies(ctx.user!.orgId);
+			refreshDocsFor(ctx.user!.orgId, 'tariff');
+			await audit(ctx, 'master.intl_tariff_uploaded', 'organisation', ctx.user!.orgId, { fileName: ctx.body?.fileName, countries: n, bands: countries.reduce((a, c) => a + c.slabs.length, 0) });
+			return { countries: n, bands: countries.reduce((a, c) => a + c.slabs.length, 0), format: 'by weight' };
+		}
+		// the older air parcel sheet: Country | First 250 g | Each additional 250 g
 		const sheet = sheets.find((s) => /air parcel/i.test(s.name)) || sheets[0];
 		const hd = findHeader(sheet.rows, (h) => h.some((x) => x.includes('country')) && h.some((x) => x.includes('first')));
-		if (!hd) throw new HttpError(400, 'Sheet "Air Parcel Rates" with Country, First 250 g and Each additional 250 g columns not found');
+		if (!hd) throw new HttpError(400, 'Upload the India Post international tariff (Country, Total weight slab, Delivery charge to add, Number of packages, Type of service) or the air parcel sheet (Country, First 250 g, Each additional 250 g)');
 		const [cC, cF, cA] = [hd.h.findIndex((x) => x.includes('country')), hd.h.findIndex((x) => x.includes('first')), hd.h.findIndex((x) => x.includes('additional'))];
 		const rows = sheet.rows.slice(hd.i + 1).map((row) => ({ country: str(row[cC]), first: Number(row[cF]), additional: Number(row[cA]) })).filter((x) => x.country && x.first > 0 && x.additional > 0);
 		const uniq = [...new Map(rows.map((x) => [x.country.toLowerCase(), x])).values()];
@@ -208,6 +253,6 @@ export function registerOps(r: Router) {
 		await refreshReplies(ctx.user!.orgId);
 		refreshDocsFor(ctx.user!.orgId, 'tariff');
 		await audit(ctx, 'master.tariff_uploaded', 'organisation', ctx.user!.orgId, { fileName: ctx.body?.fileName, countries: n });
-		return { countries: n };
+		return { countries: n, format: 'air parcel' };
 	});
 }

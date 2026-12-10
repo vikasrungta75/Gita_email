@@ -1293,4 +1293,79 @@ create table if not exists asin_codes (
   primary key (org_id, asin)
 );
 ` },
+{ id: '028_intl_tariff_price_final_customer360', sql: String.raw`
+-- India Post international tariff by weight band (100 g steps to 100 kg): charge to add, packages and service per band
+create table if not exists intl_tariff (
+  org_id    bigint not null references organisations(id) on delete cascade,
+  country   text not null,
+  post_name text,
+  top_g     int not null,
+  charge    numeric,
+  packages  int not null default 1,
+  service   text,
+  updated_at timestamptz not null default now(),
+  primary key (org_id, country, top_g)
+);
+-- the price table in a reply: hand-set prices, discount and postage; saved or finalised
+alter table conversations add column if not exists price_overrides jsonb not null default '{}';
+alter table conversations add column if not exists price_status text not null default 'draft';
+alter table conversations add column if not exists price_saved_at timestamptz;
+alter table conversations add column if not exists price_final_at timestamptz;
+alter table conversations add column if not exists price_final_by bigint references users(id) on delete set null;
+-- one row per email address: everything known about the person, rebuilt from orders, Kalyan dispatches and email
+create table if not exists customer_profiles (
+  org_id bigint not null references organisations(id) on delete cascade,
+  email text not null,
+  customer_id bigint,
+  name text, phone text, address text, city text, state text, pin text, country text,
+  international boolean not null default false,
+  sources text[] not null default '{}',
+  gp_customer boolean not null default false,
+  kalyan_customer boolean not null default false,
+  kalyan_custnos text[] not null default '{}',
+  kalyan_type text, kalyan_last_dispatch date, kalyan_renewal date, kalyan_mode text,
+  orders_count int not null default 0, orders_spend numeric not null default 0,
+  first_order timestamptz, last_order timestamptz, orders_12m int not null default 0, spend_12m numeric not null default 0,
+  last_order_status text, sites text[] not null default '{}', payment_methods text[] not null default '{}',
+  unfulfilled int not null default 0, unfulfilled_why text[] not null default '{}',
+  emails_in int not null default 0, conversations int not null default 0, first_email timestamptz, last_email timestamptz,
+  order_queries int not null default 0, order_issues int not null default 0, open_issues int not null default 0,
+  groups text[] not null default '{}', language text, sentiment text,
+  bulk_requests int not null default 0, bulk_value numeric not null default 0, bulk_stage text,
+  enquiries_no_order boolean not null default false, free_books boolean not null default false,
+  books_asked text[] not null default '{}',
+  lifecycle text, value_tier text, rfm text,
+  refreshed_at timestamptz not null default now(),
+  primary key (org_id, email)
+);
+create index if not exists customer_profiles_flags_idx on customer_profiles (org_id, gp_customer, kalyan_customer, international);
+-- what staff add to a person: tags, notes, opted out of marketing (kept when the profiles are rebuilt)
+create table if not exists customer_marketing (
+  org_id bigint not null references organisations(id) on delete cascade,
+  email text not null,
+  tags text[] not null default '{}',
+  do_not_contact boolean not null default false,
+  notes text not null default '',
+  updated_at timestamptz not null default now(),
+  updated_by bigint references users(id) on delete set null,
+  primary key (org_id, email)
+);
+-- marketing: the message proposed for a group, as staff edited it, and each campaign (an audience taken for a message)
+create table if not exists marketing_segment_texts (
+  org_id bigint not null references organisations(id) on delete cascade,
+  segment text not null,
+  subject text not null default '', body text not null default '', subject_hi text not null default '', body_hi text not null default '',
+  updated_at timestamptz not null default now(), updated_by bigint references users(id) on delete set null,
+  primary key (org_id, segment)
+);
+create table if not exists marketing_campaigns (
+  id bigserial primary key,
+  org_id bigint not null references organisations(id) on delete cascade,
+  segment text not null, name text not null, subject text not null default '', body text not null default '',
+  audience int not null default 0, emails text[] not null default '{}', status text not null default 'exported',
+  notes text not null default '',
+  created_at timestamptz not null default now(), created_by bigint references users(id) on delete set null
+);
+create index if not exists marketing_campaigns_org_idx on marketing_campaigns (org_id, created_at desc);
+` },
 ];

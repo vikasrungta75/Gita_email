@@ -24,7 +24,14 @@ export interface BankDetails {
 export interface DiscountSlab { from: number; to: number | null; pct: number; extraPct?: number }
 export interface Discount { effectiveFrom: string; slabs: DiscountSlab[]; note: string }
 export interface FreightSlab { to: number; postage: number }
-export interface Freight { slabs: FreightSlab[]; freeAbove: number | null; international: string; note: string; intlGstPct: number; packingGrams: number }
+/**
+ * Postage within India. Rule 1: when any discount is given, postage is extra, at actual cost. Rule 2: with no discount,
+ * an order above freeAbove (₹1,000) and below freeTo (₹5,000) goes free; at or above freeTo it is at actual cost;
+ * up to freeAbove the slabs apply. Abroad the India Post tariff by weight is added (intlTariffGstPct on top, 0 by default
+ * because the sheet gives the charge to add).
+ */
+export interface Freight { slabs: FreightSlab[]; freeAbove: number | null; freeTo: number | null; actualsWithDiscount: boolean; international: string; note: string; intlGstPct: number; intlTariffGstPct: number; packingGrams: number }
+export type PostageMode = 'charge' | 'free' | 'actuals';
 export interface KalyanPrices { prices: Record<string, number | null>; note: string }
 
 export const DEFAULTS = {
@@ -60,11 +67,14 @@ export const DEFAULTS = {
 			{ to: 1000, postage: 200 },
 		],
 		freeAbove: 1000,
+		freeTo: 5000,
+		actualsWithDiscount: true,
 		international: '',
 		// postage abroad: India Post air parcel tariff (Master data → India Post tariff) + GST; packing added to the books' weight
 		intlGstPct: 18,
+		intlTariffGstPct: 0,
 		packingGrams: 200,
-		note: 'Postage within India by book value before discount. Above ₹1,000 postage is free.',
+		note: 'Postage within India by book value before discount. With any discount, postage is extra at actual cost. With no discount, above ₹1,000 and below ₹5,000 postage is free; from ₹5,000 it is at actual cost.',
 	} as Freight,
 	kalyan_prices: { prices: { '1Y': null, FY: null, LM: null }, note: 'Kalyan subscription prices used in replies to new subscription requests.' } as KalyanPrices,
 };
@@ -130,7 +140,10 @@ export function validate(key: MasterKey, input: any): any {
 		const gst = input.intlGstPct === undefined || input.intlGstPct === '' ? 18 : num(input.intlGstPct, 'GST on postage abroad');
 		if (gst > 50) throw new HttpError(400, 'GST on postage abroad looks wrong (over 50%)');
 		const packing = input.packingGrams === undefined || input.packingGrams === '' ? 200 : num(input.packingGrams, 'Packing weight');
-		return { slabs, freeAbove, international: text(input.international, 400), note: text(input.note, 400), intlGstPct: gst, packingGrams: Math.round(packing) };
+		const freeTo = input.freeTo === null || input.freeTo === '' ? null : input.freeTo === undefined ? 5000 : num(input.freeTo, 'Free postage below');
+		if (freeTo !== null && freeAbove !== null && freeTo <= freeAbove) throw new HttpError(400, '"Free postage below" must be more than "Free postage above"');
+		const tgst = input.intlTariffGstPct === undefined || input.intlTariffGstPct === '' ? 0 : num(input.intlTariffGstPct, 'GST on the India Post tariff', 0, 50);
+		return { slabs, freeAbove, freeTo, actualsWithDiscount: input.actualsWithDiscount === undefined ? true : !!input.actualsWithDiscount, international: text(input.international, 400), note: text(input.note, 400), intlGstPct: gst, intlTariffGstPct: tgst, packingGrams: Math.round(packing) };
 	}
 	const prices: Record<string, number | null> = {};
 	for (const [k, v] of Object.entries(input.prices || {})) prices[text(k, 10).toUpperCase()] = v === null || v === '' ? null : num(v, `Price for ${k}`);
@@ -177,12 +190,19 @@ export function refreshDocsFor(orgId: number, key: string) {
 // ── The rules themselves ────────────────────────────────────────────────────
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Postage within India for a book value (before discount). */
-export function postageFor(f: Freight, bookValue: number): number {
-	if (bookValue <= 0) return 0;
-	if (f.freeAbove !== null && bookValue > f.freeAbove) return 0;
+/** Postage within India for a book value (before discount) and the discount given: an amount, free, or at actual cost. */
+export function postageRule(f: Freight, bookValue: number, discountAmount = 0): { mode: PostageMode; amount: number | null; why: string } {
+	const fa = f.freeAbove ?? null, ft = f.freeTo === undefined ? 5000 : f.freeTo;
+	if (discountAmount > 0 && f.actualsWithDiscount !== false) return { mode: 'actuals', amount: null, why: 'a discount is given, so postage is extra at actual cost' };
+	if (bookValue <= 0) return { mode: 'charge', amount: 0, why: '' };
+	if (fa !== null && bookValue > fa && (ft === null || bookValue < ft)) return { mode: 'free', amount: 0, why: `order above ₹${fa.toLocaleString('en-IN')}${ft !== null ? ` and below ₹${ft.toLocaleString('en-IN')}` : ''} with no discount` };
+	if (ft !== null && bookValue >= ft) return { mode: 'actuals', amount: null, why: `order of ₹${ft.toLocaleString('en-IN')} or more, postage at actual cost` };
 	const slab = f.slabs.find((s) => bookValue <= s.to);
-	return slab ? slab.postage : f.slabs[f.slabs.length - 1]?.postage ?? 0;
+	return { mode: 'charge', amount: slab ? slab.postage : f.slabs[f.slabs.length - 1]?.postage ?? 0, why: 'freight slab' };
+}
+/** Postage within India for a book value with no discount: an amount, 0 when free, null when at actual cost. */
+export function postageFor(f: Freight, bookValue: number): number | null {
+	return postageRule(f, bookValue, 0).amount;
 }
 
 /** Discount on a book value: the slab percentage, then any extra percentage on the net. */
@@ -197,11 +217,12 @@ export function discountFor(d: Discount, bookValue: number): { pct: number; extr
 	return { pct: slab.pct, extraPct: slab.extraPct || 0, amount, net: round2(net), label: slab.extraPct ? `${slab.pct}% + ${slab.extraPct}% on net` : `${slab.pct}%` };
 }
 
-/** Book value, discount (quotes only), postage (on the pre-discount value) and total payable. */
+/** Book value, discount (quotes only), postage (on the pre-discount value, by the two rules) and total payable. */
 export function quoteTotals(d: Discount, f: Freight, bookValue: number, opts: { discount: boolean; international?: boolean }) {
 	const disc = opts.discount ? discountFor(d, bookValue) : { pct: 0, extraPct: 0, amount: 0, net: bookValue, label: 'No discount' };
-	const postage = opts.international ? null : postageFor(f, bookValue);
-	return { bookValue: round2(bookValue), discount: disc, postage, total: round2(disc.net + (postage ?? 0)) };
+	const rule = opts.international ? null : postageRule(f, bookValue, disc.amount);
+	const postage = rule ? rule.amount : null;
+	return { bookValue: round2(bookValue), discount: disc, postage, postageMode: rule?.mode ?? null, postageWhy: rule?.why ?? '', total: round2(disc.net + (postage ?? 0)) };
 }
 
 /** Bank details as plain text for a reply (English or Hindi headings). */
